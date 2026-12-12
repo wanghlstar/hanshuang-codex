@@ -15,11 +15,12 @@
   Windows 下中文经 cmd.exe 传参会损坏。
 */
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+const isMac = process.platform === "darwin";
 // 独立项目：不带参数时直接读 variant.json，本文件夹只产出自己那个变体
 const variant = process.argv[2] ||
   JSON.parse(readFileSync(join(appDir, "variant.json"), "utf8")).variant;
@@ -62,7 +63,7 @@ console.log(`[build] 变体 = ${variant}（${cfg.appName}）`);
 // （项目文件夹名里可能带空格，比如「寒霜破甲工具 Pro」）
 const quote = (a) => (/\s/.test(a) ? `"${a}"` : a);
 const run = (args) =>
-  execFileSync("npx", args.map(quote), {
+  execFileSync("npx", process.platform === "win32" ? args.map(quote) : args, {
     cwd: appDir,
     stdio: "inherit",
     shell: process.platform === "win32",
@@ -74,7 +75,7 @@ run(["vite", "build"]);
 // 3) 生成 .ico（rcedit 只认 ico；afterPack 钩子会用它写进 exe）
 const png = join(appDir, cfg.icon);
 const ico = png.replace(/\.png$/, ".ico");
-try {
+if (!isMac) try {
   execFileSync("python", [join(appDir, "scripts", "make-ico.py"), png, ico], {
     cwd: appDir,
     stdio: "inherit",
@@ -105,11 +106,32 @@ const buildCfg = {
     artifactName: cfg.artifact,
   },
 };
+if (isMac) {
+  buildCfg.extraResources = [
+    { from: "scripts/install", to: "scripts/install" },
+    { from: "install-opencode.sh", to: "install-opencode.sh" },
+    { from: "install-dsh.sh", to: "install-dsh.sh" },
+    { from: "memory", to: "memory" },
+    ...["apkseep", "softseep", "ida-reverse", "client-license-validation-bypass"].map((name) => ({
+      from: `seep-kit/Tool/skill/${name}`, to: `seep-kit/Tool/skill/${name}`,
+    })),
+    { from: "build/icon-256.png", to: "icon.png" },
+    { from: "README-macOS.md", to: "README-macOS.md" },
+  ];
+  buildCfg.mac = {
+    target: ["dir"], icon: cfg.icon, category: "public.app-category.developer-tools",
+    identity: null, hardenedRuntime: false, gatekeeperAssess: false,
+  };
+  // 复用 npm 安装的同架构运行时，避免 electron-builder 再次下载 Electron。
+  const localElectron = join(appDir, "node_modules", "electron", "dist");
+  if (existsSync(join(localElectron, "Electron.app"))) buildCfg.electronDist = localElectron;
+}
 const cfgFile = join(appDir, `.electron-builder.${variant}.json`);
 writeFileSync(cfgFile, JSON.stringify(buildCfg, null, 2) + "\n", "utf8");
 
 try {
-  run(["electron-builder", "--win", "--publish", "never", "--config", cfgFile]);
+  run(["electron-builder", isMac ? "--mac" : "--win", ...(isMac ? [`--${process.arch}`] : []),
+    "--publish", "never", "--config", cfgFile]);
 } finally {
   rmSync(cfgFile, { force: true });
 }
@@ -118,7 +140,17 @@ try {
 // 为什么要这个：electron-builder 的 "portable" 目标每次启动都要把 ~110MB 自解压到临时
 // 目录（还要被杀软扫一遍），实测开窗要 2 分钟；而解压好的目录直接跑只要 2 秒。
 // zip 内不带顶层目录，用户解压到哪就能在哪双击运行。
-try {
+if (isMac) {
+  const appPath = join(appDir, cfg.output, process.arch === "arm64" ? "mac-arm64" : "mac", `${cfg.appName}.app`);
+  execFileSync("codesign", ["--force", "--deep", "--sign", "-", appPath], { stdio: "inherit" });
+  execFileSync("codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "inherit" });
+  const zipName = `${cfg.appName}-macOS-${process.arch}-${pkg.version}.zip`;
+  const zipPath = join(appDir, cfg.output, zipName);
+  rmSync(zipPath, { force: true });
+  // ditto 保留 .app 中 Framework 的符号链接和执行权限。
+  execFileSync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", appPath, zipPath], { stdio: "inherit" });
+  console.log(`[build] macOS zip: ${zipName}`);
+} else try {
   const pkgVer = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")).version;
   const zipName = `${cfg.appName}-便携版-${pkgVer}.zip`;
   const zipPath = join(appDir, cfg.output, zipName);

@@ -37,6 +37,7 @@ function findRcedit() {
 }
 
 exports.default = async function afterPack(context) {
+  if (context.electronPlatformName !== "win32") return;
   const appDir = context.appOutDir;
   const productName =
     (context.packager && context.packager.appInfo && context.packager.appInfo.productName) ||

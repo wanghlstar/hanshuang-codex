@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+"use strict";
+
+// macOS 的 OpenCode / DSH 配置部署。只依赖 Node 内置模块，打包后由 Electron 执行。
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { parseArgs } = require("node:util");
+
+const root = path.resolve(__dirname, "../..");
+const blockPattern = /<!--[^\r\n]*HANSHUANG-INJECT:BEGIN[^\r\n]*-->[\s\S]*?<!--[^\r\n]*HANSHUANG-INJECT:END[^\r\n]*-->/g;
+const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
+const readText = (file) => fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+
+function writeState(file, state) {
+  fs.writeFileSync(file + ".tmp", JSON.stringify(state, null, 2) + "\n");
+  fs.renameSync(file + ".tmp", file);
+}
+
+function promptFile() {
+  const dir = path.join(root, "memory");
+  return fs.readdirSync(dir).sort()
+    .filter((name) => /\.md$/i.test(name) && !/^readme\.md$/i.test(name))
+    .map((name) => path.join(dir, name))
+    .find((file) => readText(file).trim());
+}
+
+function restoreMemory(agents, backup) {
+  if (!fs.existsSync(agents)) return;
+  const current = fs.readFileSync(agents, "utf8");
+  const outside = current.replace(blockPattern, "");
+  if (outside === current) {
+    console.log("未找到注入块，保留当前记忆。");
+    return;
+  }
+  if (fs.existsSync(backup) && normalize(outside) === normalize(readText(backup))) {
+    fs.copyFileSync(backup, agents);
+    fs.rmSync(backup);
+    console.log("已逐字节还原原始 AGENTS.md。");
+  } else if (!outside.trim() && !fs.existsSync(backup)) {
+    fs.rmSync(agents);
+    console.log("已移除本工具创建的 AGENTS.md。");
+  } else {
+    fs.writeFileSync(agents, outside);
+    // 原文件仍留在备份中；安装后新增的用户内容保留在 AGENTS.md。
+    console.log("已移除注入块，保留用户记忆及安装后新增的内容。");
+  }
+}
+
+function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      "source-prompt": { type: "string" },
+      "skills-source": { type: "string" },
+      "config-dir": { type: "string" },
+      "dsh-home": { type: "string" },
+      help: { type: "boolean" },
+    },
+  });
+  if (values.help) {
+    console.log("用法: node agent-config.cjs <opencode|dsh> [install|restore-memory|uninstall] [--source-prompt 文件] [--skills-source 目录] [--config-dir 目录|--dsh-home 目录]");
+    return;
+  }
+  const [target, action = "install"] = positionals;
+  if (!["opencode", "dsh"].includes(target)) throw new Error("macOS 仅支持 opencode 和 dsh。");
+  if (!["install", "restore-memory", "uninstall"].includes(action) || positionals.length > 2) {
+    throw new Error("操作必须是 install、restore-memory 或 uninstall。");
+  }
+  const config = path.resolve(target === "opencode"
+    ? values["config-dir"] || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode")
+    : values["dsh-home"] || path.join(os.homedir(), ".dsh"));
+  const agents = path.join(config, "AGENTS.md");
+  const managed = path.join(config, "managed-prompts");
+  const backup = path.join(managed, "AGENTS.md.bak");
+  const skills = path.join(config, "skills");
+  const stateFile = path.join(managed, "install-state.json");
+  const state = fs.existsSync(stateFile)
+    ? JSON.parse(readText(stateFile)) : { installedSkills: [], backedUpSkills: {} };
+  state.installedSkills ||= [];
+  state.backedUpSkills ||= {};
+  // 清单直接参与目录操作，只接受技能根下的目录名。
+  for (const name of [...state.installedSkills, ...Object.keys(state.backedUpSkills)]) {
+    if (!name || name === "." || name === ".." || /[\\/]/.test(name)) throw new Error("技能安装记录包含无效目录名。");
+    const saved = state.backedUpSkills[name];
+    if (saved && path.resolve(saved) !== path.join(managed, "skill-backups", name)) {
+      throw new Error("技能备份路径与本 macOS 安装记录不符，请先保留并检查原安装记录。");
+    }
+  }
+  console.log(`${target}: ${action} → ${config}`);
+
+  if (action !== "install") {
+    restoreMemory(agents, backup);
+    if (action === "restore-memory") {
+      console.log("技能库与安装记录已保留；重启目标应用后生效。");
+      return;
+    }
+    // 没有清单时不根据随包名称猜测归属，避免删除用户自行安装的同名技能。
+    for (const name of [...state.installedSkills]) {
+      const dest = path.join(skills, name);
+      const saved = state.backedUpSkills[name];
+      if (saved && !fs.existsSync(saved)) throw new Error("找不到原技能备份: " + saved);
+      fs.rmSync(dest, { recursive: true, force: true });
+      if (saved) {
+        fs.renameSync(saved, dest);
+        delete state.backedUpSkills[name];
+        console.log("已还原用户技能: " + name);
+      } else {
+        console.log("已移除随包技能: " + name);
+      }
+      state.installedSkills = state.installedSkills.filter((n) => n !== name);
+      writeState(stateFile, state);
+    }
+    fs.rmSync(stateFile, { force: true });
+    console.log("卸载完成；重启目标应用后生效。");
+    return;
+  }
+
+  // 所有源文件校验先于配置写入，避免缺包或空提示词造成半安装。
+  const sourcePrompt = values["source-prompt"] || promptFile();
+  if (!sourcePrompt) throw new Error("记忆文件为空：请先填写 memory/ 下的 .md 文件。");
+  const prompt = readText(sourcePrompt).trimEnd();
+  if (!prompt.trim()) throw new Error("记忆文件为空：" + sourcePrompt);
+  const source = path.resolve(values["skills-source"] || path.join(root, "seep-kit", "Tool", "skill"));
+  const shipped = fs.readdirSync(source, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(source, entry.name, "SKILL.md")))
+    .filter((entry) => {
+      if (target !== "dsh") return true;
+      const text = readText(path.join(source, entry.name, "SKILL.md"));
+      const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+      const valid = fm && /^name:\s*\S/m.test(fm[1]) && /^description:\s*\S/m.test(fm[1]);
+      if (!valid) console.log("跳过 DSH 无法加载的技能: " + entry.name);
+      return valid;
+    });
+  if (!shipped.length) throw new Error("技能源目录中没有可安装的 SKILL.md: " + source);
+
+  fs.mkdirSync(managed, { recursive: true });
+  const existing = fs.existsSync(agents) ? fs.readFileSync(agents, "utf8") : "";
+  const outside = existing.replace(blockPattern, "");
+  if (existing.includes("HANSHUANG-INJECT:BEGIN") && outside === existing) {
+    throw new Error("AGENTS.md 注入标记不完整，请先检查文件，当前内容已保留。");
+  }
+  if (outside === existing && fs.existsSync(agents) && !fs.existsSync(backup)) {
+    fs.copyFileSync(agents, backup);
+  }
+  const block = `<!-- HANSHUANG-INJECT:BEGIN -->\n${prompt}\n<!-- HANSHUANG-INJECT:END -->`;
+  const injected = outside !== existing
+    ? existing.replace(blockPattern, () => block)
+    : existing + (existing && !existing.endsWith("\n\n") ? "\n\n" : "") + block + "\n";
+  fs.writeFileSync(agents, injected);
+
+  fs.mkdirSync(skills, { recursive: true });
+  for (const entry of shipped) {
+    const name = entry.name;
+    const dest = path.join(skills, name);
+    if (!state.installedSkills.includes(name)) {
+      if (fs.existsSync(dest)) {
+        const saved = path.join(managed, "skill-backups", name);
+        if (fs.existsSync(saved)) throw new Error("已有未还原的技能备份: " + saved);
+        fs.mkdirSync(path.dirname(saved), { recursive: true });
+        fs.renameSync(dest, saved);
+        state.backedUpSkills[name] = saved;
+        console.log("已备份同名用户技能: " + name);
+      }
+      state.installedSkills.push(name);
+    }
+    // 先记账再复制；复制失败时仍可通过卸载找回原技能。
+    writeState(stateFile, state);
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.cpSync(path.join(source, name), dest, { recursive: true, verbatimSymlinks: true });
+    if (target === "dsh") {
+      const skillFile = path.join(dest, "SKILL.md");
+      fs.writeFileSync(skillFile, readText(skillFile));
+    }
+    console.log("已安装技能: " + name);
+  }
+  console.log("记忆与技能安装完成；请完全退出并重新打开 " + target + "。");
+}
+
+try {
+  main();
+} catch (error) {
+  console.error("寒霜工具错误: " + error.message);
+  process.exitCode = 1;
+}

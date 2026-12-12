@@ -39,8 +39,10 @@ export type StatusPayload = { label: string; state: "running" | "idle" };
 export type NotifyPayload = { level: "info" | "warn"; text: string };
 
 export type HsApi = {
+  platform: string;
   state(): Promise<AppState>;
   memory(): Promise<MemoryPrompt>;
+  openMemoryFolder(): Promise<{ ok: boolean; error?: string }>;
   install(targetId: string): Promise<InstallResult>;
   uninstall(targetId: string): Promise<InstallResult>;
   /** 装回原始记忆（仅 WorkBuddy）：还原安装前的记忆档案，保留技能库。 */

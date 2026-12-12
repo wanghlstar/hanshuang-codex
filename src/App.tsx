@@ -4,6 +4,7 @@ import {
   APP_NAME,
   APP_VERSION,
   TARGETS,
+  IS_MAC,
   DISCLAIMER_TEXT,
   DISCLAIMER_TITLE,
   QQ_LINK,
@@ -58,7 +59,7 @@ const TARGET_ICONS: Record<string, typeof IconSparkles> = {
 
 export function App() {
   const [consent, setConsent] = useState(false);
-  const [view, setView] = useState<ViewId>("codex");
+  const [view, setView] = useState<ViewId>(TARGETS[0].id);
   const [installed, setInstalled] = useState<InstalledMap>({});
   const [skills, setSkills] = useState<Skill[]>([]);
   const [memory, setMemory] = useState<MemoryPrompt>(null);
@@ -79,9 +80,12 @@ export function App() {
     hs.state().then((s) => {
       setInstalled(s.installed || {});
     });
-    hs.listSkills().then(setSkills);
+    if (!IS_MAC) hs.listSkills().then(setSkills);
     hs.memory().then(setMemory);
-    hs.seepState().then(setSeep);
+    if (!IS_MAC) hs.seepState().then(setSeep);
+    const refreshMemory = () => hs.memory().then(setMemory);
+    window.addEventListener("focus", refreshMemory);
+    return () => window.removeEventListener("focus", refreshMemory);
   }, []);
 
   useEffect(() => {
@@ -106,7 +110,7 @@ export function App() {
   }, [toast]);
 
   const reloadSkills = useCallback(() => {
-    hs.listSkills().then(setSkills);
+    if (!IS_MAC) hs.listSkills().then(setSkills);
   }, []);
 
   const runUninstall = useCallback(async (targetId: string) => {
@@ -184,7 +188,7 @@ export function App() {
     setBusy(true);
     const res = await hs.restoreMemory(targetId);
     setInstalled(res.installed || {});
-    setStatus(res.ok ? "原始记忆已装回 · 自动重注入已暂停" : "装回失败（退出码 " + res.code + "）");
+    setStatus(res.ok ? "原始记忆已装回 · 技能库保留" : "装回失败（退出码 " + res.code + "）");
     setLevel(res.ok ? "ok" : "err");
     setBusy(false);
   }, []);
@@ -264,8 +268,8 @@ export function App() {
             </div>
             <div className="settings-nav-group">
               <div className="settings-nav-group-label">工具</div>
-              {navItem("seep", "Seep 逆向工作台", IconDatabase)}
-              {navItem("skills", "Skills 管理", IconListChecks)}
+              {!IS_MAC && navItem("seep", "Seep 逆向工作台", IconDatabase)}
+              {!IS_MAC && navItem("skills", "Skills 管理", IconListChecks)}
               {navItem("tutorial", "使用教程", IconBookOpen)}
               {/* 与个人中心那张 QQ 卡片同一个链接，点开直接进群 */}
               <button type="button" className="settings-nav-item" onClick={openQQ}>

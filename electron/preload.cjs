@@ -3,8 +3,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 // 渲染进程唯一的对外通道；不开 nodeIntegration。
 contextBridge.exposeInMainWorld("hs", {
+  platform: process.platform,
   state: () => ipcRenderer.invoke("tool:state"),
   memory: () => ipcRenderer.invoke("tool:memory"),
+  openMemoryFolder: () => ipcRenderer.invoke("tool:openMemoryFolder"),
   install: (targetId) => ipcRenderer.invoke("tool:install", targetId),
   uninstall: (targetId) => ipcRenderer.invoke("tool:uninstall", targetId),
   // 装回原始记忆：还原安装前的记忆档案，保留技能库（仅 WorkBuddy）

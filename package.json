@@ -10,7 +10,9 @@
     "build": "vite build",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "start": "npm run build && electron .",
-    "dist": "node scripts/build.mjs"
+    "dist": "node scripts/build.mjs",
+    "dist:mac": "node scripts/build.mjs",
+    "test:mac": "node --test scripts/test-macos-install.cjs scripts/test-macos-ipc.cjs"
   },
   "dependencies": {
     "lucide-react": "^1.45.0",

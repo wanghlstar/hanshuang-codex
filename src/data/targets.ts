@@ -4,6 +4,7 @@ import variantInfo from "../../variant.json";
 export const APP_NAME = variantInfo.appName;
 /** 界面展示的版本号，由构建变体写入 variant.json。 */
 export const APP_VERSION = variantInfo.version || "1.0";
+export const IS_MAC = window.hs.platform === "darwin";
 
 export type Target = {
   id: string;
@@ -23,7 +24,7 @@ export type Target = {
 
 /** 所有目标共用的导语：提示词来自随包的 memory 目录，技能库来自 Seep 工作台。 */
 const TARGET_DESC =
-  "提示词取 memory 目录下你自己填的那一份 .md；技能库用随包分发的 Seep 逆向工作台。" +
+  "提示词取 memory 目录下你自己填的那一份 .md；技能库用随包分发的 Seep 技能。" +
   "安装可重复执行，卸载只清本工具注入过的内容，用户自己的记忆与配置一律保留。";
 
 export const TARGETS: Target[] = [
@@ -111,7 +112,7 @@ export const TARGETS: Target[] = [
     desc: TARGET_DESC,
     uninstallLabel: "卸载豆包",
   },
-];
+].filter((target) => !IS_MAC || ["opencode", "dsh"].includes(target.id));
 
 export const TUTORIAL_TITLE = "使用教程";
 
@@ -119,7 +120,9 @@ export const TUTORIAL_TEXT = [
   "照着做，两步装好，第三步就能用。",
   "",
   "第 1 步：填提示词",
-  "    打开 memory 文件夹 → 打开「破甲记忆.md」→ 把提示词粘进去 → 保存。",
+  IS_MAC
+    ? "    点击「编辑记忆」→ 打开「破甲记忆.md」→ 检查或修改提示词 → 保存。"
+    : "    打开 memory 文件夹 → 打开「破甲记忆.md」→ 把提示词粘进去 → 保存。",
   "",
   "第 2 步：点安装",
   "    左边选你要用的 AI → 点「安装」。装完把那个 AI 完全关掉再打开。",
@@ -134,7 +137,9 @@ export const TUTORIAL_TEXT = [
   "            lab：帮我看看这个 apk",
   "",
   "    这一句只发一次，之后正常说话就行。不想用了发一句「退出实验」。",
-  "    想让它会用逆向工具，先去「Seep 逆向工作台」点一下「部署工作台」。",
+  IS_MAC
+    ? "    逆向技能调用的工具需按技能说明另行准备；macOS 版提供记忆与技能安装。"
+    : "    想让它会用逆向工具，先去「Seep 逆向工作台」点一下「部署工作台」。",
   "",
   "不要了怎么退",
   "    「卸载」= 全部清掉，还原成装之前的样子",

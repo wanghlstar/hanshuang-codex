@@ -1,6 +1,6 @@
 import type { Target } from "../data/targets";
 import type { StatusLevel } from "../App";
-import type { MemoryPrompt } from "../lib/hs";
+import { hs, type MemoryPrompt } from "../lib/hs";
 import { cx } from "../lib/cx";
 
 type Props = {
@@ -59,13 +59,16 @@ export function InstallPage({
               <div className="settings-row-desc">
                 {memory
                   ? "已读取 " + memory.chars + " 字；安装时会连同 Seep 工作台技能库一起写入该目标。"
-                  : "把提示词粘进随包的 memory 目录下的 .md 文件（默认「破甲记忆.md」）后再点安装。"}
+                  : "点击「编辑记忆」，把提示词粘进打开目录下的 .md 文件（默认「破甲记忆.md」）后再点安装。"}
               </div>
             </span>
           </div>
         </div>
 
         <div className="app-inline-actions">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => hs.openMemoryFolder()}>
+            编辑记忆
+          </button>
           {target.id === "codex" && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={onRestart}>
               重启 Codex

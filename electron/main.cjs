@@ -11,6 +11,8 @@ const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const IS_MAC = process.platform === "darwin";
+const MAC_TARGETS = ["opencode", "dsh"];
 
 // 应用名由构建变体决定（scripts/build.mjs 写入 variant.json）
 let APP_NAME = "寒霜破甲工具";
@@ -30,7 +32,7 @@ const SEEP_TIMEOUT = 1800000;
 let win = null;
 let tray = null;
 let quitting = false;
-let child = null; // 当前运行的 powershell
+let child = null; // 当前运行的配置脚本
 let childTimer = null;
 let childLabel = "";
 
@@ -105,7 +107,7 @@ function codexHome() {
 }
 
 function statePath() {
-  return path.join(codexHome(), "fj_desktop_state.json");
+  return path.join(IS_MAC ? app.getPath("userData") : codexHome(), "fj_desktop_state.json");
 }
 
 function readJson(file, fallback) {
@@ -138,6 +140,20 @@ const SCRIPTS = {
 
 const TARGET_IDS = Object.keys(SCRIPTS);
 
+function supportedTarget(targetId) {
+  return Object.hasOwn(SCRIPTS, targetId) && (!IS_MAC || MAC_TARGETS.includes(targetId));
+}
+
+function unsupportedAction() {
+  const text = "macOS 当前支持 OpenCode 和 DSH 的记忆与技能安装。";
+  return { ok: false, code: -1, timedOut: false, out: text, error: text };
+}
+
+function macArgs(targetId, action, promptFile) {
+  const args = ["-File", p("scripts", "install", "agent-config.cjs"), targetId, action];
+  if (promptFile) args.push("--source-prompt", promptFile, "--skills-source", p(SEEP_SKILLS));
+  return args;
+}
 
 function p(...parts) {
   return path.join(toolDir(), ...parts);
@@ -152,6 +168,17 @@ const SEEP_SKILLS = SEEP_KIT + "/Tool/skill";
 /** 用户自己填提示词的目录，随包分发到 resources/memory/。 */
 const MEMORY_DIR = "memory";
 
+function memoryDir() {
+  if (!IS_MAC) return p(MEMORY_DIR);
+  // 编辑 .app 内资源会破坏签名；用户可编辑副本保存在 Application Support。
+  const dir = path.join(app.getPath("userData"), MEMORY_DIR);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.existsSync(p(MEMORY_DIR))) fs.cpSync(p(MEMORY_DIR), dir, { recursive: true });
+  }
+  return dir;
+}
+
 function seepScript(name) {
   return p(SEEP_KIT, "setup", name);
 }
@@ -161,7 +188,7 @@ function seepScript(name) {
    返回 null 表示还没填，界面据此报错，避免把空提示词写进用户记忆档案。
 */
 function memoryPrompt() {
-  const dir = p(MEMORY_DIR);
+  const dir = memoryDir();
   let names = [];
   try {
     names = fs
@@ -212,6 +239,7 @@ function seepState() {
    技能库统一用随包的 Seep 工作台技能（cursor / doubao 没有技能库，只注入提示词）。
 */
 function installArgs(targetId, promptFile) {
+  if (IS_MAC) return macArgs(targetId, "install", promptFile);
   const script = SCRIPTS[targetId];
   if (!script) throw new Error("未知目标: " + targetId);
   const file = p(script);
@@ -269,6 +297,7 @@ function installArgs(targetId, promptFile) {
 
 
 function uninstallArgs(targetId) {
+  if (IS_MAC) return macArgs(targetId, "uninstall");
   const args = ["-File", p(SCRIPTS[targetId]), "-Uninstall"];
   // 国内版必须显式指定数据目录，否则卸载会走自动探测跑到国际版上去
   if (targetId === "workbuddy-cn") args.push("-ConfigDir", path.join(homeDir(), ".workbuddy"));
@@ -281,6 +310,7 @@ function uninstallArgs(targetId) {
    与卸载共用同一段还原逻辑，所以数据目录的指定方式必须和 uninstallArgs 保持一致。
 */
 function restoreMemoryArgs(targetId) {
+  if (IS_MAC) return macArgs(targetId, "restore-memory");
   const args = ["-File", p(SCRIPTS[targetId]), "-RestoreMemory"];
   // 本构建不再随包分发提示词：脚本在卸载/还原模式下跳过提示词解析（提示词缺失时按
   // 「内容比对不上就保留用户记忆」安全降级），这里不再传 -SourcePrompt。
@@ -300,7 +330,7 @@ function clearPromptsArgs(targetId) {
   return ["-File", p("scripts", "clear-injected-prompts.ps1"), "-Apply", "-Targets", t];
 }
 
-// ---------- 运行 powershell ----------
+// ---------- 运行配置脚本 ----------
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -328,6 +358,10 @@ function killChild() {
   const pid = child.pid;
   child = null;
   try {
+    if (IS_MAC) {
+      process.kill(-pid, "SIGKILL");
+      return;
+    }
     // /T 连带子进程一起杀，否则 powershell 退出后残留的安装进程仍会写文件
     execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
   } catch {
@@ -335,7 +369,7 @@ function killChild() {
   }
 }
 
-function runPowerShell(args, label, timeoutMs) {
+function runScript(args, label, timeoutMs) {
   return new Promise((resolve) => {
     if (child) {
       killChild();
@@ -365,11 +399,14 @@ function runPowerShell(args, label, timeoutMs) {
       send("tool:log", { label, text: delta });
     };
 
-    const ps = spawn(
-      "powershell.exe",
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args],
-      { cwd: toolDir(), windowsHide: true },
-    );
+    const ps = IS_MAC
+      ? spawn(process.execPath, args.slice(1), {
+          cwd: toolDir(),
+          detached: true,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        })
+      : spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args],
+          { cwd: toolDir(), windowsHide: true });
     child = ps;
 
     ps.stdout.on("data", onOutput);
@@ -508,6 +545,10 @@ function registerIpc() {
 
   /** 记忆文件状态：界面用它显示「已填写 N 字 / 还没填」，安装前也会再查一次。 */
   ipcMain.handle("tool:memory", () => memoryPrompt());
+  ipcMain.handle("tool:openMemoryFolder", async () => {
+    const error = await shell.openPath(memoryDir());
+    return { ok: !error, error: error || undefined };
+  });
 
   /**
      安装：把 memory/ 里用户填的提示词注入目标，并同步随包的 Seep 工作台技能库。
@@ -515,18 +556,18 @@ function registerIpc() {
   */
   ipcMain.handle("tool:install", async (_e, targetId) => {
     const installed = installedSnapshot().installed;
-    if (!SCRIPTS[targetId]) {
+    if (!supportedTarget(targetId)) {
       return { ok: false, code: -1, timedOut: false, out: `未知的破甲目标：${targetId}`, installed };
     }
     const prompt = memoryPrompt();
     if (!prompt) {
-      const dir = p(MEMORY_DIR);
+      const dir = memoryDir();
       const text = `记忆文件为空：请先把提示词粘进 ${dir} 下的 .md 文件，再点安装。`;
       send("tool:status", { label: "记忆文件为空", state: "idle" });
       send("tool:log", { label: "安装中止", text: text + "\n" });
       return { ok: false, code: -1, timedOut: false, out: text, error: text, installed };
     }
-    const res = await runPowerShell(installArgs(targetId, prompt.path), `安装 ${targetId}`, INSTALL_TIMEOUT);
+    const res = await runScript(installArgs(targetId, prompt.path), `安装 ${targetId}`, INSTALL_TIMEOUT);
     if (res.ok) {
       const st = loadState();
       st.installed[targetId] = prompt.name;
@@ -539,41 +580,48 @@ function registerIpc() {
 
   /** 部署 Seep 工作台：解压离线依赖 + Python 依赖 + Pi/Claude/DSH 配置 + 自检。 */
   ipcMain.handle("seep:install", async () => {
+    if (IS_MAC) return unsupportedAction();
     const script = seepScript("install.ps1");
     if (!fs.existsSync(script)) {
       const text = `随包缺少 Seep 工作台安装脚本：${script}`;
       return { ok: false, code: -1, timedOut: false, out: text, error: text };
     }
-    return runPowerShell(["-File", script, "-NonInteractive"], "部署 Seep 逆向工作台", SEEP_TIMEOUT);
+    return runScript(["-File", script, "-NonInteractive"], "部署 Seep 逆向工作台", SEEP_TIMEOUT);
   });
 
   ipcMain.handle("seep:uninstall", async () => {
+    if (IS_MAC) return unsupportedAction();
     const script = seepScript("uninstall.ps1");
     if (!fs.existsSync(script)) {
       const text = `随包缺少 Seep 工作台卸载脚本：${script}`;
       return { ok: false, code: -1, timedOut: false, out: text, error: text };
     }
     // -Yes 跳过交互确认（主进程没法回话），保留用户自装技能与自己的配置
-    return runPowerShell(["-File", script, "-Yes"], "卸载 Seep 逆向工作台", SEEP_TIMEOUT);
+    return runScript(["-File", script, "-Yes"], "卸载 Seep 逆向工作台", SEEP_TIMEOUT);
   });
 
   ipcMain.handle("seep:verify", async () => {
+    if (IS_MAC) return unsupportedAction();
     const script = seepScript("verify.ps1");
     if (!fs.existsSync(script)) {
       const text = `随包缺少 Seep 工作台自检脚本：${script}`;
       return { ok: false, code: -1, timedOut: false, out: text, error: text };
     }
-    return runPowerShell(["-File", script, "-Detailed"], "Seep 工作台自检", SEEP_TIMEOUT);
+    return runScript(["-File", script, "-Detailed"], "Seep 工作台自检", SEEP_TIMEOUT);
   });
 
 
   ipcMain.handle("tool:uninstall", async (_e, targetId) => {
-    const res = await runPowerShell(uninstallArgs(targetId), `卸载 ${targetId}`, UNINSTALL_TIMEOUT);
+    if (!supportedTarget(targetId)) {
+      return { ...unsupportedAction(), installed: installedSnapshot().installed };
+    }
+    const res = await runScript(uninstallArgs(targetId), `卸载 ${targetId}`, UNINSTALL_TIMEOUT);
     if (res.ok) {
       const st = loadState();
       delete st.installed[targetId];
       saveState({ installed: st.installed });
     }
+    if (IS_MAC) return { ...res, installed: installedSnapshot().installed };
 
     // 兜底清扫：**不依赖 install*.ps1 的卸载结果**，无条件执行。
     //
@@ -587,7 +635,7 @@ function registerIpc() {
     //
     // 这一步按注入点和副产物直接扫，只清提示词，用户的 AGENTS.md / CLAUDE.md /
     // config.toml / 自己的备份一律不动（详见脚本头部注释）。
-    const sweep = await runPowerShell(
+    const sweep = await runScript(
       clearPromptsArgs(targetId),
       `清理 ${targetId} 提示词残留`,
       UNINSTALL_TIMEOUT,
@@ -606,7 +654,7 @@ function registerIpc() {
   // 零残留），跟「只想换回原版」正好相反。注入内容本身也不需要它兜底：本 handler 与卸载
   // 走同一段还原逻辑，各注入点（AGENTS.md / CLAUDE.md / config.toml / 记忆档案）都在里面处理掉了。
   ipcMain.handle("tool:restoreMemory", async (_e, targetId) => {
-    if (!SCRIPTS[targetId]) {
+    if (!supportedTarget(targetId)) {
       return {
         ok: false,
         code: -1,
@@ -615,7 +663,7 @@ function registerIpc() {
         installed: installedSnapshot().installed,
       };
     }
-    const res = await runPowerShell(
+    const res = await runScript(
       restoreMemoryArgs(targetId),
       `装回 ${targetId} 原始记忆`,
       UNINSTALL_TIMEOUT,
@@ -626,6 +674,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("tool:restartCodex", async () => {
+    if (IS_MAC) return unsupportedAction();
     const cmd =
       "$ErrorActionPreference = 'SilentlyContinue'; " +
       "$appId = (Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex*' } | Select-Object -First 1 -ExpandProperty AppID); " +
@@ -671,8 +720,8 @@ function registerIpc() {
     });
   });
 
-  ipcMain.handle("tool:skills:list", () => listSkills());
-  ipcMain.handle("tool:skills:save", (_e, disabled) => writeDisabledSkills(disabled || []));
+  ipcMain.handle("tool:skills:list", () => IS_MAC ? [] : listSkills());
+  ipcMain.handle("tool:skills:save", (_e, disabled) => IS_MAC ? unsupportedAction() : writeDisabledSkills(disabled || []));
 
   ipcMain.handle("tool:openQQ", async (_e, url) => {
     if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
@@ -787,7 +836,12 @@ async function captureAll(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const nav = (i) => `document.querySelectorAll(".settings-nav-scroll .settings-nav-item")[${i}].click()`;
   // 索引跟随 data/targets.ts 的目标顺序；工具组固定排在目标组之后
-  const shots = [
+  const shots = IS_MAC ? [
+    ["opencode", nav(0)],
+    ["dsh", nav(1)],
+    ["tutorial", nav(2)],
+    ["profile", 'document.querySelector(".app-nav-foot .settings-nav-item").click()'],
+  ] : [
     ["codex", null],
     ["zcode", nav(1)],
     ["workbuddy", nav(5)],
@@ -858,7 +912,8 @@ async function captureAll(dir) {
   // 开发用：HS_INSTALLTEST=<targetId> 时在界面上真点一次「安装」，把状态与日志抓回来
   if (process.env.HS_INSTALLTEST) {
     const target = process.env.HS_INSTALLTEST;
-    const navIdx = { codex: 0, zcode: 1, cursor: 2, opencode: 3, claude: 4, workbuddy: 5, dsh: 7 }[target];
+    const navIdx = IS_MAC ? { opencode: 0, dsh: 1 }[target]
+      : { codex: 0, zcode: 1, cursor: 2, opencode: 3, claude: 4, workbuddy: 5, dsh: 7 }[target];
     if (navIdx !== undefined) {
       await win.webContents.executeJavaScript(
         `document.querySelectorAll(".settings-nav-scroll .settings-nav-item")[${navIdx}].click(), true`,
@@ -923,7 +978,7 @@ async function captureAll(dir) {
   }
 
   // 开发用：HS_SKILLTEST=1 时点一次「保存」并断言全局提示出现（验收 Skills 保存反馈）
-  if (process.env.HS_SKILLTEST) {
+  if (process.env.HS_SKILLTEST && !IS_MAC) {
     await win.webContents.executeJavaScript(
       'document.querySelectorAll(".settings-nav-scroll .settings-nav-item")[10].click(), true',
     );
@@ -976,7 +1031,7 @@ function makeTrayIcon() {
     try {
       if (f && fs.existsSync(f)) {
         const img = nativeImage.createFromPath(f);
-        if (!img.isEmpty()) return img;
+        if (!img.isEmpty()) return IS_MAC ? img.resize({ width: 18, height: 18 }) : img;
       }
     } catch {
       /* 落到下面的兜底 */
@@ -1018,6 +1073,13 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    if (IS_MAC) {
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { label: APP_NAME, submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "quit" }] },
+        { role: "editMenu" },
+        { role: "windowMenu" },
+      ]));
+    }
     registerIpc();
     createWindow();
     setupTray();

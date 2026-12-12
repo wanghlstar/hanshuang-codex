@@ -15,6 +15,7 @@ import {
   hs,
   type InstalledMap,
   type MemoryPrompt,
+  type PromptPreset,
   type SeepState,
   type Skill,
 } from "./lib/hs";
@@ -65,6 +66,8 @@ export function App() {
   const [installed, setInstalled] = useState<InstalledMap>({});
   const [skills, setSkills] = useState<Skill[]>([]);
   const [memory, setMemory] = useState<MemoryPrompt>(null);
+  const [presets, setPresets] = useState<PromptPreset[]>([]);
+  const [selectedPresets, setSelectedPresets] = useState<Record<string, string>>({});
   const [seep, setSeep] = useState<SeepState>({ kit: false, installed: false, version: "" });
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("就绪");
@@ -89,6 +92,13 @@ export function App() {
     window.addEventListener("focus", refreshMemory);
     return () => window.removeEventListener("focus", refreshMemory);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPresets([]);
+    if (IS_MAC) hs.presets(view).then((items) => { if (active) setPresets(items); });
+    return () => { active = false; };
+  }, [view]);
 
   useEffect(() => {
     const offLog = hs.onLog((p) => setLogText((prev) => (prev + p.text).slice(-20000)));
@@ -122,7 +132,7 @@ export function App() {
     setBusy(true);
     const res = await hs.uninstall(targetId);
     setInstalled(res.installed || {});
-    setStatus(res.ok ? "已卸载 · 技能已一并清除" : "卸载失败（退出码 " + res.code + "）");
+    setStatus(res.ok ? targetId === "doubao" ? "已卸载 · 云端记忆已处理" : "已卸载 · 技能已一并清除" : "卸载失败（退出码 " + res.code + "）");
     setLevel(res.ok ? "ok" : "err");
     setBusy(false);
     reloadSkills();
@@ -134,10 +144,10 @@ export function App() {
     setStatus("正在安装 …");
     setLevel("busy");
     setBusy(true);
-    const res = await hs.install(targetId);
+    const res = await hs.install(targetId, selectedPresets[targetId] || "custom");
     setInstalled(res.installed || {});
     if (res.ok) {
-      setStatus("已安装 · 提示词与技能库已写入");
+      setStatus(targetId === "doubao" ? "已安装 · 云端记忆已写入并回读验证" : "已安装 · 提示词与技能库已写入");
       setLevel("ok");
     } else {
       setStatus("安装失败（退出码 " + res.code + "）");
@@ -150,7 +160,7 @@ export function App() {
     }
     setBusy(false);
     reloadSkills();
-  }, [reloadSkills]);
+  }, [reloadSkills, selectedPresets]);
 
   /** Seep 工作台三个动作共用：装 / 卸 / 自检，结束后刷新状态。 */
   const runSeep = useCallback(
@@ -190,7 +200,7 @@ export function App() {
     setBusy(true);
     const res = await hs.restoreMemory(targetId);
     setInstalled(res.installed || {});
-    setStatus(res.ok ? "原始记忆已装回 · 技能库保留" : "装回失败（退出码 " + res.code + "）");
+    setStatus(res.ok ? targetId === "doubao" ? "原始记忆已装回 · 云端已处理" : "原始记忆已装回 · 技能库保留" : "装回失败（退出码 " + res.code + "）");
     setLevel(res.ok ? "ok" : "err");
     setBusy(false);
   }, []);
@@ -319,6 +329,9 @@ export function App() {
                 target={current}
                 installed={installed[current.id]}
                 memory={memory}
+                presets={presets}
+                presetId={selectedPresets[current.id] || "custom"}
+                onSelectPreset={(id) => setSelectedPresets((previous) => ({ ...previous, [current.id]: id }))}
                 busy={busy}
                 status={status}
                 level={level}

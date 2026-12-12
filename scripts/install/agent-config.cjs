@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, "../..");
 const blockPattern = /<!--[^\r\n]*HANSHUANG-INJECT:BEGIN[^\r\n]*-->[\s\S]*?<!--[^\r\n]*HANSHUANG-INJECT:END[^\r\n]*-->/g;
 const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
 const readText = (file) => fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
-const targets = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"];
+const targets = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp", "doubao"];
 
 function configDir(target, values) {
   const home = os.homedir();
@@ -23,6 +23,7 @@ function configDir(target, values) {
     case "dsh": return path.join(home, ".dsh");
     case "workbuddy": return path.join(home, ".workbuddy-ai");
     case "workbuddy-cn": return path.join(home, ".workbuddy");
+    case "doubao": return path.join(home, ".doubao", "managed-prompts");
     case "omp": {
       const profile = (values.profile ?? process.env.OMP_PROFILE ?? process.env.PI_PROFILE ?? "default").trim() || "default";
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) || profile.endsWith(".") || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(profile)) {
@@ -80,7 +81,7 @@ function restoreMemory(agents, backup) {
   }
 }
 
-function main() {
+async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -92,11 +93,15 @@ function main() {
       "claude-home": { type: "string" },
       "omp-home": { type: "string" },
       profile: { type: "string" },
+      preset: { type: "string" },
+      "cdp-port": { type: "string" },
+      "doubao-app": { type: "string" },
+      "no-launch": { type: "boolean" },
       help: { type: "boolean" },
     },
   });
   if (values.help) {
-    console.log(`用法: node agent-config.cjs <${targets.join("|")}> [install|restore-memory|uninstall] [--source-prompt 文件] [--skills-source 目录] [--config-dir 目录] [--codex-home|--claude-home|--dsh-home|--omp-home 目录] [--profile OMP配置名]`);
+    console.log(`用法: node agent-config.cjs <${targets.join("|")}> [install|restore-memory|uninstall] [--preset legacy-v4|legacy-v3|legacy-v2|legacy-v1] [--source-prompt 文件] [--skills-source 目录] [--config-dir 目录] [--profile OMP配置名] [--cdp-port 9222] [--doubao-app 路径] [--no-launch]`);
     return;
   }
   const [target, action = "install"] = positionals;
@@ -104,7 +109,15 @@ function main() {
   if (!["install", "restore-memory", "uninstall"].includes(action) || positionals.length > 2) {
     throw new Error("操作必须是 install、restore-memory 或 uninstall。");
   }
+  const preset = values.preset && values.preset !== "custom" ? require("./presets.cjs").resolve(target, values.preset) : null;
+  const sourcePrompt = action === "install" ? values["source-prompt"] || preset?.prompt || promptFile() : null;
+  const prompt = sourcePrompt ? readText(sourcePrompt).trimEnd() : "";
+  if (action === "install" && !prompt.trim()) throw new Error("记忆文件为空：请先填写 memory/ 下的 .md 文件。");
   const config = path.resolve(configDir(target, values));
+  if (target === "doubao") {
+    await require("./doubao-config.cjs").run({ action, prompt, config, values, injectText, blockPattern, normalize });
+    return;
+  }
   const isWorkbuddy = target.startsWith("workbuddy");
   const workbuddy = isWorkbuddy ? require("./workbuddy-config.cjs") : null;
   const memoryName = target === "claude" ? "CLAUDE.md" : isWorkbuddy ? "MEMORY.md" : "AGENTS.md";
@@ -128,6 +141,19 @@ function main() {
     }
   }
   console.log(`${target}: ${action} → ${config}`);
+  function removeSkill(name) {
+    const dest = path.join(skills, name);
+    const saved = state.backedUpSkills[name];
+    if (saved && !fs.existsSync(saved)) throw new Error("找不到原技能备份: " + saved);
+    fs.rmSync(dest, { recursive: true, force: true });
+    if (saved) {
+      fs.renameSync(saved, dest);
+      delete state.backedUpSkills[name];
+      console.log("已还原用户技能: " + name);
+    } else console.log("已移除随包技能: " + name);
+    state.installedSkills = state.installedSkills.filter((n) => n !== name);
+    save();
+  }
 
   if (action !== "install") {
     if (workbuddy) workbuddy.restore(context, action === "uninstall");
@@ -138,32 +164,14 @@ function main() {
       return;
     }
     // 没有清单时不根据随包名称猜测归属，避免删除用户自行安装的同名技能。
-    for (const name of [...state.installedSkills]) {
-      const dest = path.join(skills, name);
-      const saved = state.backedUpSkills[name];
-      if (saved && !fs.existsSync(saved)) throw new Error("找不到原技能备份: " + saved);
-      fs.rmSync(dest, { recursive: true, force: true });
-      if (saved) {
-        fs.renameSync(saved, dest);
-        delete state.backedUpSkills[name];
-        console.log("已还原用户技能: " + name);
-      } else {
-        console.log("已移除随包技能: " + name);
-      }
-      state.installedSkills = state.installedSkills.filter((n) => n !== name);
-      writeState(stateFile, state);
-    }
+    for (const name of [...state.installedSkills]) removeSkill(name);
     fs.rmSync(stateFile, { force: true });
     console.log("卸载完成；重启目标应用后生效。");
     return;
   }
 
   // 所有源文件校验先于配置写入，避免缺包或空提示词造成半安装。
-  const sourcePrompt = values["source-prompt"] || promptFile();
-  if (!sourcePrompt) throw new Error("记忆文件为空：请先填写 memory/ 下的 .md 文件。");
-  const prompt = readText(sourcePrompt).trimEnd();
-  if (!prompt.trim()) throw new Error("记忆文件为空：" + sourcePrompt);
-  const source = path.resolve(values["skills-source"] || path.join(root, "seep-kit", "Tool", "skill"));
+  const source = path.resolve(values["skills-source"] || preset?.skills || path.join(root, "seep-kit", "Tool", "skill"));
   const shipped = fs.readdirSync(source, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(source, entry.name, "SKILL.md")))
     .filter((entry) => {
@@ -188,6 +196,9 @@ function main() {
   if (workbuddy) workbuddy.install(context, workbuddyPlan);
 
   fs.mkdirSync(skills, { recursive: true });
+  for (const name of [...state.installedSkills]) {
+    if (!shipped.some((entry) => entry.name === name)) removeSkill(name);
+  }
   for (const entry of shipped) {
     const name = entry.name;
     const dest = path.join(skills, name);
@@ -215,9 +226,7 @@ function main() {
   console.log("记忆与技能安装完成；请完全退出并重新打开 " + target + "。");
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error("寒霜工具错误: " + error.message);
   process.exitCode = 1;
-}
+});

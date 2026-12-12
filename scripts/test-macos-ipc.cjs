@@ -79,6 +79,15 @@ test("macOS IPC uses Node for all supported targets and blocks unsupported actio
     assert.equal(uninstall.ok, true, uninstall.out || uninstall.error);
     assert.ok(!fs.existsSync(memory));
   }
+  const presets = await handlers.get("tool:presets")(null, "opencode");
+  assert.ok(presets.some((entry) => entry.id === "legacy-v4"));
+  const legacy = await handlers.get("tool:install")(null, "opencode", "legacy-v4");
+  assert.equal(legacy.ok, true, legacy.out || legacy.error);
+  const legacyMemory = fs.readFileSync(path.join(root, "xdg", "opencode", "AGENTS.md"), "utf8");
+  assert.ok(legacyMemory.includes(fs.readFileSync(path.join(__dirname, "..", "legacy", "v1.1", "prompts", "寒霜v4.md"), "utf8").trimEnd()));
+  assert.match(legacy.installed.opencode, /1\.1/);
+  assert.equal((await handlers.get("tool:uninstall")(null, "opencode")).ok, true);
+  assert.equal((await handlers.get("tool:install")(null, "opencode", "../../secret")).ok, false);
   const count = invocations.length;
   for (const action of ["tool:install", "tool:uninstall", "tool:restoreMemory"]) {
     for (const target of ["zcode", "unknown"]) {
@@ -90,7 +99,7 @@ test("macOS IPC uses Node for all supported targets and blocks unsupported actio
     assert.equal((await handlers.get(action)()).ok, false);
   }
   assert.equal(invocations.length, count);
-  assert.equal(count, 21);
+  assert.equal(count, 23);
   for (const invocation of invocations) {
     assert.equal(invocation.command, process.execPath);
     assert.equal(invocation.options.env.ELECTRON_RUN_AS_NODE, "1");

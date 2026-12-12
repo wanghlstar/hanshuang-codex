@@ -18,6 +18,7 @@ export type Skill = { name: string; desc: string; enabled: boolean };
 
 /** memory/ 下正在使用的提示词文件；null = 用户还没填内容。 */
 export type MemoryPrompt = { path: string; name: string; chars: number } | null;
+export type PromptPreset = { id: string; label: string; description: string };
 
 /** 随包 Seep 逆向工作台状态。 */
 export type SeepState = {
@@ -42,8 +43,9 @@ export type HsApi = {
   platform: string;
   state(): Promise<AppState>;
   memory(): Promise<MemoryPrompt>;
+  presets(targetId: string): Promise<PromptPreset[]>;
   openMemoryFolder(): Promise<{ ok: boolean; error?: string }>;
-  install(targetId: string): Promise<InstallResult>;
+  install(targetId: string, presetId?: string): Promise<InstallResult>;
   uninstall(targetId: string): Promise<InstallResult>;
   /** 装回原始记忆（仅 WorkBuddy）：还原安装前的记忆档案，保留技能库。 */
   restoreMemory(targetId: string): Promise<InstallResult>;

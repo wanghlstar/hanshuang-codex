@@ -2,8 +2,8 @@
 /*
   寒霜破甲工具 · Electron 主进程
 
-  本构建已移除全部内置提示词与 V1–V5 版本：保留卸载 / 装回原始记忆 / 技能管理等
-  清理与维护能力。渲染进程通过 preload 暴露的 window.hs 调用下面的 IPC。
+  支持自定义记忆与 macOS 的 1.1 兼容预设。渲染进程通过 preload 暴露的
+  window.hs 调用安装、记忆还原与卸载。
 */
 
 const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage } = require("electron");
@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const IS_MAC = process.platform === "darwin";
-const MAC_TARGETS = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"];
+const MAC_TARGETS = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "doubao", "omp"];
 
 // 应用名由构建变体决定（scripts/build.mjs 写入 variant.json）
 let APP_NAME = "寒霜破甲工具";
@@ -145,14 +145,19 @@ function supportedTarget(targetId) {
 }
 
 function unsupportedAction() {
-  const text = "macOS 提供 Codex、OpenCode、Claude Code、WorkBuddy、DSH 和 OMP 的记忆与技能安装；当前操作未适配。";
+  const text = "macOS 提供 Codex、OpenCode、Claude Code、WorkBuddy、DSH、豆包和 OMP 安装；当前操作未适配。";
   return { ok: false, code: -1, timedOut: false, out: text, error: text };
 }
 
-function macArgs(targetId, action, promptFile) {
-  const args = ["-File", p("scripts", "install", "agent-config.cjs"), targetId, action];
-  if (promptFile) args.push("--source-prompt", promptFile, "--skills-source", p(SEEP_SKILLS));
+function macArgs(targetId, action, promptFile, skillsSource = p(SEEP_SKILLS)) {
+  const args = ["-File", ...(targetId === "doubao" ? ["--experimental-websocket"] : []),
+    p("scripts", "install", "agent-config.cjs"), targetId, action];
+  if (promptFile) args.push("--source-prompt", promptFile, "--skills-source", skillsSource);
   return args;
+}
+
+function presetLibrary() {
+  return require(p("scripts", "install", "presets.cjs"));
 }
 
 function p(...parts) {
@@ -238,8 +243,8 @@ function seepState() {
    各目标的安装参数。提示词统一取 memory/ 里用户自己填的那一份；
    技能库统一用随包的 Seep 工作台技能（cursor / doubao 没有技能库，只注入提示词）。
 */
-function installArgs(targetId, promptFile) {
-  if (IS_MAC) return macArgs(targetId, "install", promptFile);
+function installArgs(targetId, promptFile, skillsSource) {
+  if (IS_MAC) return macArgs(targetId, "install", promptFile, skillsSource);
   const script = SCRIPTS[targetId];
   if (!script) throw new Error("未知目标: " + targetId);
   const file = p(script);
@@ -545,6 +550,7 @@ function registerIpc() {
 
   /** 记忆文件状态：界面用它显示「已填写 N 字 / 还没填」，安装前也会再查一次。 */
   ipcMain.handle("tool:memory", () => memoryPrompt());
+  ipcMain.handle("tool:presets", (_e, targetId) => IS_MAC && supportedTarget(targetId) ? presetLibrary().list(targetId) : []);
   ipcMain.handle("tool:openMemoryFolder", async () => {
     const error = await shell.openPath(memoryDir());
     return { ok: !error, error: error || undefined };
@@ -554,12 +560,25 @@ function registerIpc() {
      安装：把 memory/ 里用户填的提示词注入目标，并同步随包的 Seep 工作台技能库。
      记忆为空时直接失败 —— 宁可报错，也不要把空内容写进用户的 AGENTS.md / 记忆档案。
   */
-  ipcMain.handle("tool:install", async (_e, targetId) => {
+  ipcMain.handle("tool:install", async (_e, targetId, presetId = "custom") => {
     const installed = installedSnapshot().installed;
     if (!supportedTarget(targetId)) {
       return { ok: false, code: -1, timedOut: false, out: `未知的破甲目标：${targetId}`, installed };
     }
-    const prompt = memoryPrompt();
+    let prompt;
+    let skillsSource;
+    try {
+      if (presetId !== "custom") {
+        if (!IS_MAC) throw new Error("此平台不支持兼容预设。");
+        const preset = presetLibrary().resolve(targetId, presetId, toolDir());
+        const text = fs.readFileSync(preset.prompt, "utf8").trim();
+        prompt = { path: preset.prompt, name: preset.label, chars: text.length };
+        skillsSource = preset.skills;
+        if (!text) throw new Error("预设记忆文件为空。");
+      } else prompt = memoryPrompt();
+    } catch (error) {
+      return { ok: false, code: -1, timedOut: false, out: error.message, error: error.message, installed };
+    }
     if (!prompt) {
       const dir = memoryDir();
       const text = `记忆文件为空：请先把提示词粘进 ${dir} 下的 .md 文件，再点安装。`;
@@ -567,7 +586,7 @@ function registerIpc() {
       send("tool:log", { label: "安装中止", text: text + "\n" });
       return { ok: false, code: -1, timedOut: false, out: text, error: text, installed };
     }
-    const res = await runScript(installArgs(targetId, prompt.path), `安装 ${targetId}`, INSTALL_TIMEOUT);
+    const res = await runScript(installArgs(targetId, prompt.path, skillsSource), `安装 ${targetId}`, INSTALL_TIMEOUT);
     if (res.ok) {
       const st = loadState();
       st.installed[targetId] = prompt.name;

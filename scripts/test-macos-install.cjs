@@ -55,6 +55,25 @@ function success(result) {
 }
 
 for (const target of targets) {
+  test(`${target}: switching skill libraries restores user conflicts and removes the previous library`, (t) => {
+    const f = fixture(t, target);
+    const skills = path.join(f.config, "skills");
+    writeSkill(skills, "sample", "原同名技能");
+    const original = fs.readFileSync(path.join(skills, "sample", "SKILL.md"));
+    success(f.run());
+    const alternate = path.join(f.root, "legacy skills");
+    writeSkill(alternate, "legacy", "旧版技能");
+    success(f.run("install", ["--skills-source", alternate]));
+    assert.deepEqual(fs.readFileSync(path.join(skills, "sample", "SKILL.md")), original);
+    assert.ok(fs.existsSync(path.join(skills, "legacy", "SKILL.md")));
+    const state = JSON.parse(fs.readFileSync(path.join(f.config, "managed-prompts", "install-state.json")));
+    assert.deepEqual(state.installedSkills, ["legacy"]);
+    success(f.run());
+    assert.ok(!fs.existsSync(path.join(skills, "legacy")));
+    success(f.run("uninstall"));
+    assert.deepEqual(fs.readFileSync(path.join(skills, "sample", "SKILL.md")), original);
+  });
+
   test(`${target}: install twice, restore memory, reinstall and uninstall preserve original data`, (t) => {
     const f = fixture(t, target);
     const original = Buffer.from("\uFEFF# 我的规则\r\n原始记忆  \r\n\r\n");
@@ -139,6 +158,43 @@ for (const target of targets) {
     success(f.run("uninstall", [option, alternate]));
   });
 }
+
+test("legacy presets select the original target-specific v1.1 prompt and skill library", (t) => {
+  const f = fixture(t, "dsh");
+  const result = spawnSync(process.execPath, [installer, "dsh", "install", "--preset", "legacy-v4"], {
+    env: f.env, encoding: "utf8",
+  });
+  success(result);
+  const legacy = path.join(__dirname, "..", "legacy", "v1.1");
+  const original = fs.readFileSync(path.join(legacy, "prompts", "寒霜v4-claude.md"), "utf8").replace(/^\uFEFF/, "").trimEnd();
+  assert.ok(fs.readFileSync(path.join(f.config, "AGENTS.md"), "utf8").includes(original));
+  assert.ok(fs.existsSync(path.join(f.config, "skills", "research-rigor", "SKILL.md")));
+  assert.ok(!fs.existsSync(path.join(f.config, "skills", "apkseep")));
+  success(f.run("uninstall"));
+});
+
+test("invalid or unsupported legacy presets fail before changing user data", (t) => {
+  const f = fixture(t, "claude");
+  for (const preset of ["../../secret", "legacy-v1"]) {
+    const result = f.run("install", ["--preset", preset]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /预设/);
+    assert.ok(!fs.existsSync(path.join(f.config, "CLAUDE.md")));
+  }
+});
+
+test("workbuddy: switching libraries restores the previous user skill's disabled setting", (t) => {
+  const f = fixture(t, "workbuddy");
+  fs.writeFileSync(path.join(f.config, "settings.json"), JSON.stringify({ skillOverrides: { sample: { enabled: false }, legacy: { enabled: false } } }));
+  success(f.run());
+  const alternate = path.join(f.root, "legacy skills");
+  writeSkill(alternate, "legacy", "旧技能");
+  success(f.run("install", ["--skills-source", alternate]));
+  const settings = JSON.parse(fs.readFileSync(path.join(f.config, "settings.json")));
+  assert.deepEqual(settings.skillOverrides.sample, { enabled: false });
+  assert.equal(settings.skillOverrides.legacy, undefined);
+  success(f.run("uninstall"));
+});
 
 test("dsh: invalid shipped skills are skipped, user skills remain untouched", (t) => {
   const f = fixture(t, "dsh");

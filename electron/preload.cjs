@@ -6,8 +6,9 @@ contextBridge.exposeInMainWorld("hs", {
   platform: process.platform,
   state: () => ipcRenderer.invoke("tool:state"),
   memory: () => ipcRenderer.invoke("tool:memory"),
+  presets: (targetId) => ipcRenderer.invoke("tool:presets", targetId),
   openMemoryFolder: () => ipcRenderer.invoke("tool:openMemoryFolder"),
-  install: (targetId) => ipcRenderer.invoke("tool:install", targetId),
+  install: (targetId, presetId) => ipcRenderer.invoke("tool:install", targetId, presetId),
   uninstall: (targetId) => ipcRenderer.invoke("tool:uninstall", targetId),
   // 装回原始记忆：还原安装前的记忆档案，保留技能库（仅 WorkBuddy）
   restoreMemory: (targetId) => ipcRenderer.invoke("tool:restoreMemory", targetId),

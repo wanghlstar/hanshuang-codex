@@ -44,6 +44,13 @@ function prepare(ctx, prompt, skillNames) {
     } else {
       if (!after.skillOverrides) continue;
       if (typeof after.skillOverrides !== "object" || Array.isArray(after.skillOverrides)) throw new Error("skillOverrides 结构异常: " + file);
+      const previous = ctx.state.workbuddy?.settings?.[relative];
+      const original = previous?.before ? jsonObject(previous.before, file) : {};
+      for (const name of previous?.skillNames || []) {
+        if (!skillNames.includes(name) && !Object.hasOwn(after.skillOverrides, name) && Object.hasOwn(original.skillOverrides || {}, name)) {
+          after.skillOverrides[name] = original.skillOverrides[name];
+        }
+      }
       for (const name of skillNames) delete after.skillOverrides[name];
     }
     patches.push({ relative, before, after, skillNames });

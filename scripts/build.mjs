@@ -109,10 +109,11 @@ const buildCfg = {
 if (isMac) {
   buildCfg.extraResources = [
     { from: "scripts/install", to: "scripts/install" },
-    ...["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"].map((target) => ({
+    ...["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "doubao", "omp"].map((target) => ({
       from: `install-${target}.sh`, to: `install-${target}.sh`,
     })),
     { from: "memory", to: "memory" },
+    { from: "legacy", to: "legacy" },
     ...["apkseep", "softseep", "ida-reverse", "client-license-validation-bypass"].map((name) => ({
       from: `seep-kit/Tool/skill/${name}`, to: `seep-kit/Tool/skill/${name}`,
     })),

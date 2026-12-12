@@ -1,4 +1,4 @@
-/** 破甲目标；本构建已移除全部内置提示词与 V1–V5 版本，页面仅保留清理与还原能力。 */
+/** 各平台的安装目标与使用说明。 */
 import variantInfo from "../../variant.json";
 
 export const APP_NAME = variantInfo.appName;
@@ -23,8 +23,9 @@ export type Target = {
 };
 
 /** 所有目标共用的导语：提示词来自随包的 memory 目录，技能库来自 Seep 工作台。 */
-const TARGET_DESC =
-  "提示词取 memory 目录下你自己填的那一份 .md；技能库用随包分发的 Seep 技能。" +
+const TARGET_DESC = (IS_MAC
+  ? "选择自定义记忆或 1.1 兼容提示词；安装时同步对应的技能库。"
+  : "提示词取 memory 目录下你自己填的那一份 .md；技能库用随包分发的 Seep 技能。") +
   "安装可重复执行，卸载只清本工具注入过的内容，用户自己的记忆与配置一律保留。";
 
 export const TARGETS: Target[] = [
@@ -109,7 +110,7 @@ export const TARGETS: Target[] = [
     nav: "豆包破甲",
     eyebrow: "豆包（Doubao）",
     title: "豆包破甲",
-    desc: TARGET_DESC,
+    desc: "通过已登录豆包客户端写入云端全局记忆，不安装本地技能。请先完全退出豆包，再点安装以启动调试模式；登录后重试。接口拒绝或回读不一致会报错并保留原记忆备份。",
     uninstallLabel: "卸载豆包",
   },
   {
@@ -122,7 +123,7 @@ export const TARGETS: Target[] = [
     uninstallLabel: "卸载 OMP",
   },
 ].filter((target) => IS_MAC
-  ? ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"].includes(target.id)
+  ? ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "doubao", "omp"].includes(target.id)
   : target.id !== "omp");
 
 export const TUTORIAL_TITLE = "使用教程";
@@ -132,7 +133,7 @@ export const TUTORIAL_TEXT = [
   "",
   "第 1 步：填提示词",
   IS_MAC
-    ? "    点击「编辑记忆」→ 打开「破甲记忆.md」→ 检查或修改提示词 → 保存。"
+    ? "    使用自定义记忆时，点击「编辑记忆」检查或修改提示词；也可从「提示词版本」选择 1.1 兼容版。"
     : "    打开 memory 文件夹 → 打开「破甲记忆.md」→ 把提示词粘进去 → 保存。",
   "",
   "第 2 步：点安装",

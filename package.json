@@ -12,7 +12,7 @@
     "start": "npm run build && electron .",
     "dist": "node scripts/build.mjs",
     "dist:mac": "node scripts/build.mjs",
-    "test:mac": "node --test scripts/test-macos-install.cjs scripts/test-macos-ipc.cjs"
+    "test:mac": "node --test scripts/test-macos-install.cjs scripts/test-macos-ipc.cjs scripts/test-macos-doubao.cjs"
   },
   "dependencies": {
     "lucide-react": "^1.45.0",

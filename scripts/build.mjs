@@ -117,11 +117,11 @@ if (isMac) {
     ...["apkseep", "softseep", "ida-reverse", "client-license-validation-bypass"].map((name) => ({
       from: `seep-kit/Tool/skill/${name}`, to: `seep-kit/Tool/skill/${name}`,
     })),
-    { from: "build/icon-256.png", to: "icon.png" },
+    { from: "build/icon-mac.png", to: "icon.png" },
     { from: "README-macOS.md", to: "README-macOS.md" },
   ];
   buildCfg.mac = {
-    target: ["dir"], icon: cfg.icon, category: "public.app-category.developer-tools",
+    target: ["dir"], icon: "build/icon-mac.icns", category: "public.app-category.developer-tools",
     identity: null, hardenedRuntime: false, gatekeeperAssess: false,
   };
   // 复用 npm 安装的同架构运行时，避免 electron-builder 再次下载 Electron。

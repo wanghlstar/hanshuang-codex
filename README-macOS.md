@@ -120,6 +120,8 @@ npm run dist:mac
 
 在 macOS 上构建当前机器架构，输出至 `release/`，生成 `.app` 和保留符号链接的 ZIP。打包复用 `node_modules/electron/dist`，使用 Electron 自带 Node 运行配置安装器。
 
+Mac 图标使用 `build/icon-mac.icns`，预览为 `build/icon-mac.png`，带圆角与透明留白。修改原图后可安装 Pillow，运行 `python3 scripts/make-macos-icon.py build/icon.png build/icon-mac` 重新生成；普通构建直接使用已提交的图标文件。
+
 测试在临时 HOME / XDG_CONFIG_HOME 下运行，覆盖本地目标的重复安装、原记忆还原、用户内容保留、技能冲突备份、版本与技能库切换、重复卸载、DSH / OMP frontmatter / BOM、目标环境变量、OMP profile、WorkBuddy 账号记忆及设置还原，以及主进程 IPC。豆包通过本机模拟 HTTP / WebSocket 服务验证读取、写入、重复安装、还原、业务错误、回读不一致与失败后重试。
 
 在 macOS 15.8.1 / Apple Silicon 上运行 `npm run test:mac` 验证安装器；使用 Playwright 连接实际打包的应用，在隔离的用户数据目录检查界面安装、重复安装、记忆还原、卸载和原技能恢复。本机 OMP 18.14.2 已在默认及命名 profile 下实际发现并读取四个随包技能。验证范围为配置部署与技能发现，目标 AI 的具体响应效果需在目标应用中验证。

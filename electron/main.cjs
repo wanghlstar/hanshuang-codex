@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const IS_MAC = process.platform === "darwin";
-const MAC_TARGETS = ["opencode", "dsh"];
+const MAC_TARGETS = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"];
 
 // 应用名由构建变体决定（scripts/build.mjs 写入 variant.json）
 let APP_NAME = "寒霜破甲工具";
@@ -141,11 +141,11 @@ const SCRIPTS = {
 const TARGET_IDS = Object.keys(SCRIPTS);
 
 function supportedTarget(targetId) {
-  return Object.hasOwn(SCRIPTS, targetId) && (!IS_MAC || MAC_TARGETS.includes(targetId));
+  return IS_MAC ? MAC_TARGETS.includes(targetId) : Object.hasOwn(SCRIPTS, targetId);
 }
 
 function unsupportedAction() {
-  const text = "macOS 当前支持 OpenCode 和 DSH 的记忆与技能安装。";
+  const text = "macOS 提供 Codex、OpenCode、Claude Code、WorkBuddy、DSH 和 OMP 的记忆与技能安装；当前操作未适配。";
   return { ok: false, code: -1, timedOut: false, out: text, error: text };
 }
 
@@ -837,9 +837,8 @@ async function captureAll(dir) {
   const nav = (i) => `document.querySelectorAll(".settings-nav-scroll .settings-nav-item")[${i}].click()`;
   // 索引跟随 data/targets.ts 的目标顺序；工具组固定排在目标组之后
   const shots = IS_MAC ? [
-    ["opencode", nav(0)],
-    ["dsh", nav(1)],
-    ["tutorial", nav(2)],
+    ...MAC_TARGETS.map((target, index) => [target, nav(index)]),
+    ["tutorial", nav(MAC_TARGETS.length)],
     ["profile", 'document.querySelector(".app-nav-foot .settings-nav-item").click()'],
   ] : [
     ["codex", null],
@@ -912,7 +911,7 @@ async function captureAll(dir) {
   // 开发用：HS_INSTALLTEST=<targetId> 时在界面上真点一次「安装」，把状态与日志抓回来
   if (process.env.HS_INSTALLTEST) {
     const target = process.env.HS_INSTALLTEST;
-    const navIdx = IS_MAC ? { opencode: 0, dsh: 1 }[target]
+    const navIdx = IS_MAC ? (MAC_TARGETS.includes(target) ? MAC_TARGETS.indexOf(target) : undefined)
       : { codex: 0, zcode: 1, cursor: 2, opencode: 3, claude: 4, workbuddy: 5, dsh: 7 }[target];
     if (navIdx !== undefined) {
       await win.webContents.executeJavaScript(

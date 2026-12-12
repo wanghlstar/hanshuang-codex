@@ -1,19 +1,26 @@
-# macOS：OpenCode / DeepSeek Harness
+# macOS 使用说明
 
-基于当前 4.5.0，为 OpenCode 和 DeepSeek Harness（DSH）提供 macOS 的记忆 / 技能安装、记忆还原和卸载。macOS 界面只展示这两个目标。
+基于当前 4.5.0，为 Codex、OpenCode、Claude Code、WorkBuddy 国际版 / 国内版、DeepSeek Harness（DSH）及 OMP（oh-my-pi）提供 macOS 的记忆 / 技能安装、记忆还原和卸载。
 
 | 目标 | 默认配置目录 | 安装内容 |
 | --- | --- | --- |
+| Codex | `${CODEX_HOME:-~/.codex}` | `AGENTS.md`、`skills/` |
 | OpenCode | `${XDG_CONFIG_HOME:-~/.config}/opencode` | `AGENTS.md`、`skills/` |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}` | `CLAUDE.md`、`skills/` |
+| WorkBuddy 国际版 | `~/.workbuddy-ai` | `MEMORY.md`、账号记忆档案、记忆开关、`skills/` |
+| WorkBuddy 国内版 | `~/.workbuddy` | 同上；与国际版分开安装和卸载 |
 | DSH | `~/.dsh` | `AGENTS.md`、`skills/` |
+| OMP（oh-my-pi） | `~/.omp/agent` | `AGENTS.md`、`skills/`，支持自定义目录与命名 profile |
 
-安装保留原 `AGENTS.md`，只替换寒霜标记块。同名用户技能先备份；卸载按安装记录移除随包技能，并还原原技能。记忆还原保留已安装技能。若安装后修改了标记块以外的内容，卸载会保留这些修改；未修改时逐字节还原原记忆。
+安装保留原记忆，只替换寒霜标记块。同名用户技能先备份；卸载按安装记录移除随包技能，并还原原技能。记忆还原保留已安装技能。若安装后修改了标记块以外的内容，卸载会保留这些修改；未修改时逐字节还原原记忆。
+
+Claude 入口适用于 Claude Code 的全局规则。Codex 使用原生 `AGENTS.md`，不修改模型配置。ZCode、Cursor、豆包与完整 Seep 工具链尚未适配 macOS。
 
 ## 桌面版
 
 1. Apple Silicon Mac 解压 `寒霜破甲工具-macOS-arm64-4.5.0.zip`，把 `.app` 拖入「应用程序」。Intel 版本需在 Intel Mac 上从源码构建，本次没有生成或验证 x64 安装包。
 2. 首次打开可以右键应用选择「打开」。构建使用本地 ad-hoc 签名，没有 Apple 开发者公证。
-3. 选择 OpenCode 或 DeepSeek Harness，点击「编辑记忆」检查 / 修改提示词，再点击「安装」。
+3. 选择需要的目标，点击「编辑记忆」检查 / 修改提示词，再点击「安装」。
 4. 完全退出并重新打开目标应用。需要恢复时，使用「装回原始记忆」或「卸载」。
 
 可编辑记忆位于 `~/Library/Application Support/hanshuang-free/memory/`；实际路径以「编辑记忆」打开的目录为准。首次运行从随包 `memory/` 初始化，此后保留你的编辑。无需在签名后的 `.app` 内修改文件，桌面安装器也不要求系统安装 Node.js。
@@ -24,8 +31,13 @@
 
 ```bash
 # 安装
+bash install-codex.sh
 bash install-opencode.sh
+bash install-claude.sh
+bash install-workbuddy.sh
+bash install-workbuddy-cn.sh
 bash install-dsh.sh
+bash install-omp.sh
 
 # 只还原记忆，保留技能
 bash install-opencode.sh restore-memory
@@ -38,9 +50,26 @@ bash install-dsh.sh uninstall
 # 自定义提示词与配置目录（含空格的路径要加引号）
 bash install-opencode.sh install --source-prompt "/path/to/my memory.md" --config-dir "/path/to/opencode"
 bash install-dsh.sh install --source-prompt "/path/to/my memory.md" --dsh-home "/path/to/dsh"
+bash install-codex.sh install --codex-home "/path/to/codex"
+bash install-claude.sh install --claude-home "/path/to/claude"
+bash install-workbuddy.sh install --config-dir "/path/to/workbuddy"
+bash install-omp.sh install --omp-home "/path/to/omp/agent"
+
+# OMP 命名 profile：安装、还原与卸载均指定相同名称
+bash install-omp.sh install --profile research
+bash install-omp.sh restore-memory --profile research
+bash install-omp.sh uninstall --profile research
 ```
 
-自定义目录安装后，记忆还原和卸载也要传同一个 `--config-dir` 或 `--dsh-home`。备份和安装清单位于目标配置目录的 `managed-prompts/` 中；请保留它们直到卸载完成。
+七个入口都接受 `install`（默认）、`restore-memory`、`uninstall`。自定义目录安装后，记忆还原和卸载也要传同一个目录参数。备份和安装清单位于目标配置目录的 `managed-prompts/` 中；请保留它们直到卸载完成。
+
+## WorkBuddy 与 OMP
+
+WorkBuddy 沿用 Windows 版的记忆位置：完整提示词写入 `MEMORY.md`，现有 `memory/*_memory.md` 的正文与 RAW_JSON 中的 `memoryBlock` 同步更新。账号记忆上限为 10,000 字符，超限时改写为读取本地 `MEMORY.md` 的引用并在日志提示；原档案连引用也放不下时保留该档案。安装设置高版本号以沿用原版的旧版本回写保护；没有账号档案时只安装本地记忆与技能，登录后重新安装即可处理新档案。操作前应完全退出 WorkBuddy，完成后重新打开；macOS 版没有后台重注入守护。
+
+安装开启 `generateMemoryEnabled` / `localMemoryEnabled`，只移除随包技能的禁用项。卸载还原这些改动，保留用户后来修改的无关设置；「装回原始记忆」保留技能和开关。
+
+OMP 使用独立配置。默认 profile 遵循 `PI_CODING_AGENT_DIR`，未设置时用 `~/.omp/agent`；命名 profile 使用 `~/.omp/profiles/<名称>/agent`，也接受 `OMP_PROFILE` / `PI_PROFILE`，根目录名遵循 `PI_CONFIG_DIR`。`--omp-home` 可显式指定完整 agent 目录。桌面版按启动时的环境选择目录，命名 profile 建议使用上面的命令行命令。
 
 ## 开发与构建
 
@@ -54,13 +83,14 @@ npm run dist:mac
 
 在 macOS 上构建当前机器架构，输出至 `release/`，生成 `.app` 和保留符号链接的 ZIP。打包复用 `node_modules/electron/dist`，使用 Electron 自带 Node 运行配置安装器。
 
-测试在临时 HOME / XDG_CONFIG_HOME 下运行，覆盖重复安装、原记忆还原、用户内容保留、技能冲突备份、重复卸载、DSH frontmatter / BOM，以及主进程 IPC 的两个目标安装 / 还原 / 卸载。
+测试在临时 HOME / XDG_CONFIG_HOME 下运行，覆盖七个目标的重复安装、原记忆还原、用户内容保留、技能冲突备份、重复卸载、DSH / OMP frontmatter / BOM、目标环境变量、OMP profile、WorkBuddy 账号记忆及设置还原，以及全部目标的主进程 IPC。
 
-已在 macOS 15.8.1 / Apple Silicon 上通过 14 项自动化测试、TypeScript 检查和应用构建；使用 Playwright 连接实际打包的应用，在隔离的用户数据目录验证了两个目标的界面安装、重复安装、记忆还原、卸载和原技能恢复。验证范围为配置部署，不代表已经验证目标 AI 的具体响应效果。
+在 macOS 15.8.1 / Apple Silicon 上运行 `npm run test:mac` 验证安装器；使用 Playwright 连接实际打包的应用，在隔离的用户数据目录检查界面安装、重复安装、记忆还原、卸载和原技能恢复。本机 OMP 18.14.2 已在默认及命名 profile 下实际发现并读取四个随包技能。验证范围为配置部署与技能发现，目标 AI 的具体响应效果需在目标应用中验证。
 
 本次支持范围为记忆和技能配置部署。Seep 的完整 MCP / 逆向工具链仍使用 Windows 安装脚本，macOS 界面隐藏该部署入口；随包技能正文中的 Windows 命令仍需按实际工具环境处理。
 
 ## 上游参考
 
-- [Electron macOS 移植 PR #16](https://github.com/aimeoa/hanshuang-codex/pull/16)：提供了旧版其他目标的移植参考，当前这份实现聚焦 4.5.0 的 OpenCode / DSH。
+- [Electron macOS 移植 PR #16](https://github.com/aimeoa/hanshuang-codex/pull/16)：提供了旧版的移植参考，本分支在当前 4.5.0 上适配所列目标。
 - [旧版 macOS 独立项目](https://github.com/2908746449/hanshuang-codex-mac)：基于早期 Python 版本，支持 Codex / Claude，不包含 OpenCode / DSH。
+- [OMP 配置与上下文文件](https://github.com/can1357/oh-my-pi/blob/main/docs/context-files.md)、[技能加载说明](https://github.com/can1357/oh-my-pi/blob/main/docs/skills.md)。

@@ -1,4 +1,4 @@
-import type { Target } from "../data/targets";
+import { IS_MAC, type Target } from "../data/targets";
 import type { StatusLevel } from "../App";
 import { hs, type MemoryPrompt } from "../lib/hs";
 import { cx } from "../lib/cx";
@@ -69,7 +69,7 @@ export function InstallPage({
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => hs.openMemoryFolder()}>
             编辑记忆
           </button>
-          {target.id === "codex" && (
+          {target.id === "codex" && !IS_MAC && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={onRestart}>
               重启 Codex
             </button>

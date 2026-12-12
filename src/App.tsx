@@ -53,7 +53,9 @@ const TARGET_ICONS: Record<string, typeof IconSparkles> = {
   opencode: IconWorkflow,
   claude: IconBot,
   workbuddy: IconGlobe,
+  "workbuddy-cn": IconGlobe,
   dsh: IconDatabase,
+  omp: IconTerminal,
   doubao: IconChat,
 };
 

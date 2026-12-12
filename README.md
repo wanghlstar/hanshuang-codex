@@ -4,6 +4,8 @@
 （`src/styles/` 下的 tokens / ui-kit / settings 等样式表原样移植），
 功能由 `electron/main.cjs` 调用同级目录的 PowerShell 脚本完成。
 
+本分支增加 macOS 支持：Codex、OpenCode、Claude Code、WorkBuddy 国际版 / 国内版、DeepSeek Harness，以及 OMP（oh-my-pi）。可用桌面应用，也可直接运行 `install-<目标>.sh`。配置路径、命令与构建方式见 [macOS 使用说明](README-macOS.md)。下文九个目标与 PowerShell / Seep 工作台说明对应 Windows 版本。
+
 ## 这个版本是什么
 
 **提示词自带版**：内置提示词仍然不随包分发，改为从 `memory/` 目录读取 ——

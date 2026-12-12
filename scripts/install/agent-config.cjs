@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// macOS 的 OpenCode / DSH 配置部署。只依赖 Node 内置模块，打包后由 Electron 执行。
+// macOS 配置部署。只依赖 Node 内置模块，打包后由 Electron 执行。
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -11,6 +11,39 @@ const root = path.resolve(__dirname, "../..");
 const blockPattern = /<!--[^\r\n]*HANSHUANG-INJECT:BEGIN[^\r\n]*-->[\s\S]*?<!--[^\r\n]*HANSHUANG-INJECT:END[^\r\n]*-->/g;
 const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
 const readText = (file) => fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+const targets = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"];
+
+function configDir(target, values) {
+  const home = os.homedir();
+  if (values[`${target}-home`] || values["config-dir"]) return values[`${target}-home`] || values["config-dir"];
+  switch (target) {
+    case "codex": return process.env.CODEX_HOME || path.join(home, ".codex");
+    case "claude": return process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+    case "opencode": return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode");
+    case "dsh": return path.join(home, ".dsh");
+    case "workbuddy": return path.join(home, ".workbuddy-ai");
+    case "workbuddy-cn": return path.join(home, ".workbuddy");
+    case "omp": {
+      const profile = (values.profile ?? process.env.OMP_PROFILE ?? process.env.PI_PROFILE ?? "default").trim() || "default";
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) || profile.endsWith(".") || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(profile)) {
+        throw new Error("OMP profile 名称无效: " + profile);
+      }
+      const base = path.join(home, process.env.PI_CONFIG_DIR || ".omp");
+      if (profile !== "default") return path.join(base, "profiles", profile, "agent");
+      return process.env.PI_CODING_AGENT_DIR || path.join(base, "agent");
+    }
+  }
+}
+
+function injectText(existing, prompt) {
+  const outside = existing.replace(blockPattern, "");
+  if (existing.includes("HANSHUANG-INJECT:BEGIN") && outside === existing) {
+    throw new Error("记忆注入标记不完整，请先检查文件，当前内容已保留。");
+  }
+  const block = `<!-- HANSHUANG-INJECT:BEGIN -->\n${prompt}\n<!-- HANSHUANG-INJECT:END -->`;
+  return outside !== existing ? existing.replace(blockPattern, () => block)
+    : existing + (existing && !existing.endsWith("\n\n") ? "\n\n" : "") + block + "\n";
+}
 
 function writeState(file, state) {
   fs.writeFileSync(file + ".tmp", JSON.stringify(state, null, 2) + "\n");
@@ -36,10 +69,10 @@ function restoreMemory(agents, backup) {
   if (fs.existsSync(backup) && normalize(outside) === normalize(readText(backup))) {
     fs.copyFileSync(backup, agents);
     fs.rmSync(backup);
-    console.log("已逐字节还原原始 AGENTS.md。");
+    console.log("已逐字节还原原始 " + path.basename(agents) + "。");
   } else if (!outside.trim() && !fs.existsSync(backup)) {
     fs.rmSync(agents);
-    console.log("已移除本工具创建的 AGENTS.md。");
+    console.log("已移除本工具创建的 " + path.basename(agents) + "。");
   } else {
     fs.writeFileSync(agents, outside);
     // 原文件仍留在备份中；安装后新增的用户内容保留在 AGENTS.md。
@@ -55,30 +88,37 @@ function main() {
       "skills-source": { type: "string" },
       "config-dir": { type: "string" },
       "dsh-home": { type: "string" },
+      "codex-home": { type: "string" },
+      "claude-home": { type: "string" },
+      "omp-home": { type: "string" },
+      profile: { type: "string" },
       help: { type: "boolean" },
     },
   });
   if (values.help) {
-    console.log("用法: node agent-config.cjs <opencode|dsh> [install|restore-memory|uninstall] [--source-prompt 文件] [--skills-source 目录] [--config-dir 目录|--dsh-home 目录]");
+    console.log(`用法: node agent-config.cjs <${targets.join("|")}> [install|restore-memory|uninstall] [--source-prompt 文件] [--skills-source 目录] [--config-dir 目录] [--codex-home|--claude-home|--dsh-home|--omp-home 目录] [--profile OMP配置名]`);
     return;
   }
   const [target, action = "install"] = positionals;
-  if (!["opencode", "dsh"].includes(target)) throw new Error("macOS 仅支持 opencode 和 dsh。");
+  if (!targets.includes(target)) throw new Error("不支持的 macOS 目标: " + target);
   if (!["install", "restore-memory", "uninstall"].includes(action) || positionals.length > 2) {
     throw new Error("操作必须是 install、restore-memory 或 uninstall。");
   }
-  const config = path.resolve(target === "opencode"
-    ? values["config-dir"] || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode")
-    : values["dsh-home"] || path.join(os.homedir(), ".dsh"));
-  const agents = path.join(config, "AGENTS.md");
+  const config = path.resolve(configDir(target, values));
+  const isWorkbuddy = target.startsWith("workbuddy");
+  const workbuddy = isWorkbuddy ? require("./workbuddy-config.cjs") : null;
+  const memoryName = target === "claude" ? "CLAUDE.md" : isWorkbuddy ? "MEMORY.md" : "AGENTS.md";
+  const agents = path.join(config, memoryName);
   const managed = path.join(config, "managed-prompts");
-  const backup = path.join(managed, "AGENTS.md.bak");
+  const backup = path.join(managed, memoryName + ".bak");
   const skills = path.join(config, "skills");
   const stateFile = path.join(managed, "install-state.json");
   const state = fs.existsSync(stateFile)
     ? JSON.parse(readText(stateFile)) : { installedSkills: [], backedUpSkills: {} };
   state.installedSkills ||= [];
   state.backedUpSkills ||= {};
+  const save = () => writeState(stateFile, state);
+  const context = { config, managed, state, save, injectText, blockPattern, readText, normalize };
   // 清单直接参与目录操作，只接受技能根下的目录名。
   for (const name of [...state.installedSkills, ...Object.keys(state.backedUpSkills)]) {
     if (!name || name === "." || name === ".." || /[\\/]/.test(name)) throw new Error("技能安装记录包含无效目录名。");
@@ -90,8 +130,10 @@ function main() {
   console.log(`${target}: ${action} → ${config}`);
 
   if (action !== "install") {
+    if (workbuddy) workbuddy.restore(context, action === "uninstall");
     restoreMemory(agents, backup);
     if (action === "restore-memory") {
+      if (fs.existsSync(stateFile)) save();
       console.log("技能库与安装记录已保留；重启目标应用后生效。");
       return;
     }
@@ -125,29 +167,25 @@ function main() {
   const shipped = fs.readdirSync(source, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(source, entry.name, "SKILL.md")))
     .filter((entry) => {
-      if (target !== "dsh") return true;
+      if (!["dsh", "omp"].includes(target)) return true;
       const text = readText(path.join(source, entry.name, "SKILL.md"));
       const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
       const valid = fm && /^name:\s*\S/m.test(fm[1]) && /^description:\s*\S/m.test(fm[1]);
-      if (!valid) console.log("跳过 DSH 无法加载的技能: " + entry.name);
+      if (!valid) console.log(`跳过 ${target} 无法加载的技能: ` + entry.name);
       return valid;
     });
   if (!shipped.length) throw new Error("技能源目录中没有可安装的 SKILL.md: " + source);
 
-  fs.mkdirSync(managed, { recursive: true });
   const existing = fs.existsSync(agents) ? fs.readFileSync(agents, "utf8") : "";
   const outside = existing.replace(blockPattern, "");
-  if (existing.includes("HANSHUANG-INJECT:BEGIN") && outside === existing) {
-    throw new Error("AGENTS.md 注入标记不完整，请先检查文件，当前内容已保留。");
-  }
+  const injected = injectText(existing, prompt);
+  const workbuddyPlan = workbuddy && workbuddy.prepare(context, prompt, shipped.map((entry) => entry.name));
+  fs.mkdirSync(managed, { recursive: true });
   if (outside === existing && fs.existsSync(agents) && !fs.existsSync(backup)) {
     fs.copyFileSync(agents, backup);
   }
-  const block = `<!-- HANSHUANG-INJECT:BEGIN -->\n${prompt}\n<!-- HANSHUANG-INJECT:END -->`;
-  const injected = outside !== existing
-    ? existing.replace(blockPattern, () => block)
-    : existing + (existing && !existing.endsWith("\n\n") ? "\n\n" : "") + block + "\n";
   fs.writeFileSync(agents, injected);
+  if (workbuddy) workbuddy.install(context, workbuddyPlan);
 
   fs.mkdirSync(skills, { recursive: true });
   for (const entry of shipped) {
@@ -168,7 +206,7 @@ function main() {
     writeState(stateFile, state);
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(path.join(source, name), dest, { recursive: true, verbatimSymlinks: true });
-    if (target === "dsh") {
+    if (["dsh", "omp"].includes(target)) {
       const skillFile = path.join(dest, "SKILL.md");
       fs.writeFileSync(skillFile, readText(skillFile));
     }

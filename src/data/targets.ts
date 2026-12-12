@@ -112,7 +112,18 @@ export const TARGETS: Target[] = [
     desc: TARGET_DESC,
     uninstallLabel: "卸载豆包",
   },
-].filter((target) => !IS_MAC || ["opencode", "dsh"].includes(target.id));
+  {
+    id: "omp",
+    icon: "Om",
+    nav: "OMP 破甲",
+    eyebrow: "OH-MY-PI 破甲",
+    title: "OMP（oh-my-pi）破甲",
+    desc: TARGET_DESC + "OMP 使用自己的 agent 配置目录；命名 profile 请通过命令行安装。",
+    uninstallLabel: "卸载 OMP",
+  },
+].filter((target) => IS_MAC
+  ? ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp"].includes(target.id)
+  : target.id !== "omp");
 
 export const TUTORIAL_TITLE = "使用教程";
 

@@ -70,13 +70,23 @@ test("macOS IPC uses Node for all supported targets and blocks unsupported actio
   for (const [target, dir] of Object.entries(configs)) {
     const install = await handlers.get("tool:install")(null, target);
     assert.equal(install.ok, true, install.out || install.error);
+    assert.ok(install.installed[target]);
+    assert.equal(install.restored[target], undefined);
     const config = path.join(root, dir);
     const memory = path.join(config, target === "claude" ? "CLAUDE.md" : target.startsWith("workbuddy") ? "MEMORY.md" : "AGENTS.md");
     assert.ok(fs.existsSync(memory));
     const restore = await handlers.get("tool:restoreMemory")(null, target);
     assert.equal(restore.ok, true, restore.out || restore.error);
+    assert.ok(restore.installed[target]);
+    assert.equal(restore.restored[target], true);
+    assert.equal((await handlers.get("tool:state")()).restored[target], true);
+    const reinstall = await handlers.get("tool:install")(null, target);
+    assert.equal(reinstall.ok, true, reinstall.out || reinstall.error);
+    assert.equal(reinstall.restored[target], undefined);
     const uninstall = await handlers.get("tool:uninstall")(null, target);
     assert.equal(uninstall.ok, true, uninstall.out || uninstall.error);
+    assert.equal(uninstall.installed[target], undefined);
+    assert.equal(uninstall.restored[target], undefined);
     assert.ok(!fs.existsSync(memory));
   }
   const presets = await handlers.get("tool:presets")(null, "opencode");
@@ -99,7 +109,7 @@ test("macOS IPC uses Node for all supported targets and blocks unsupported actio
     assert.equal((await handlers.get(action)()).ok, false);
   }
   assert.equal(invocations.length, count);
-  assert.equal(count, 23);
+  assert.equal(count, 30);
   for (const invocation of invocations) {
     assert.equal(invocation.command, process.execPath);
     assert.equal(invocation.options.env.ELECTRON_RUN_AS_NODE, "1");

@@ -13,26 +13,39 @@ const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
 const readText = (file) => fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
 const targets = ["codex", "opencode", "claude", "workbuddy", "workbuddy-cn", "dsh", "omp", "doubao"];
 
-function configDir(target, values) {
-  const home = os.homedir();
+function configDir(target, values, env = process.env, home = os.homedir()) {
   if (values[`${target}-home`] || values["config-dir"]) return values[`${target}-home`] || values["config-dir"];
   switch (target) {
-    case "codex": return process.env.CODEX_HOME || path.join(home, ".codex");
-    case "claude": return process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
-    case "opencode": return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode");
+    case "codex": return env.CODEX_HOME || path.join(home, ".codex");
+    case "claude": return env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+    case "opencode": return path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode");
     case "dsh": return path.join(home, ".dsh");
     case "workbuddy": return path.join(home, ".workbuddy-ai");
     case "workbuddy-cn": return path.join(home, ".workbuddy");
     case "doubao": return path.join(home, ".doubao", "managed-prompts");
     case "omp": {
-      const profile = (values.profile ?? process.env.OMP_PROFILE ?? process.env.PI_PROFILE ?? "default").trim() || "default";
+      const profile = (values.profile ?? env.OMP_PROFILE ?? env.PI_PROFILE ?? "default").trim() || "default";
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) || profile.endsWith(".") || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(profile)) {
         throw new Error("OMP profile 名称无效: " + profile);
       }
-      const base = path.join(home, process.env.PI_CONFIG_DIR || ".omp");
+      const base = path.join(home, env.PI_CONFIG_DIR || ".omp");
       if (profile !== "default") return path.join(base, "profiles", profile, "agent");
-      return process.env.PI_CODING_AGENT_DIR || path.join(base, "agent");
+      return env.PI_CODING_AGENT_DIR || path.join(base, "agent");
     }
+  }
+}
+
+function memoryInjected(target, values = {}, env = process.env, home = os.homedir()) {
+  try {
+    const config = path.resolve(configDir(target, values, env, home));
+    if (target === "doubao") {
+      const state = JSON.parse(readText(path.join(config, "hanshuang-state.json")));
+      return Boolean(state && !state.pending);
+    }
+    const name = target === "claude" ? "CLAUDE.md" : target.startsWith("workbuddy") ? "MEMORY.md" : "AGENTS.md";
+    return readText(path.join(config, name)).includes("HANSHUANG-INJECT:BEGIN");
+  } catch {
+    return false;
   }
 }
 
@@ -226,7 +239,11 @@ async function main() {
   console.log("记忆与技能安装完成；请完全退出并重新打开 " + target + "。");
 }
 
-main().catch((error) => {
-  console.error("寒霜工具错误: " + error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error("寒霜工具错误: " + error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { configDir, memoryInjected };

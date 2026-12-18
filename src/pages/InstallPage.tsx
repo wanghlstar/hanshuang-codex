@@ -6,6 +6,7 @@ import { cx } from "../lib/cx";
 type Props = {
   target: Target;
   installed?: string | boolean;
+  restored?: boolean;
   memory: MemoryPrompt;
   presets: PromptPreset[];
   presetId: string;
@@ -23,6 +24,7 @@ type Props = {
 export function InstallPage({
   target,
   installed,
+  restored,
   memory,
   presets,
   presetId,
@@ -37,6 +39,7 @@ export function InstallPage({
   onRestart,
 }: Props) {
   const isInstalled = Boolean(installed);
+  const isRestored = isInstalled && Boolean(restored);
   const selected = presets.find((preset) => preset.id === presetId);
 
   return (
@@ -49,10 +52,12 @@ export function InstallPage({
             <h2 className="settings-card-heading">版本</h2>
             <p className="settings-card-description">{target.desc}</p>
           </div>
-          <span className={cx("badge", isInstalled ? "badge-success" : "badge-neutral")}>
-            {isInstalled
-              ? "曾安装" + (typeof installed === "string" ? " · " + installed : "")
-              : "未安装"}
+          <span className={cx("badge", isInstalled && !isRestored ? "badge-success" : "badge-neutral")}>
+            {isRestored
+              ? target.id === "doubao" ? "记忆已还原" : "记忆已还原 · 技能库保留"
+              : isInstalled
+                ? "曾安装" + (typeof installed === "string" ? " · " + installed : "")
+                : "未安装"}
           </span>
         </div>
 

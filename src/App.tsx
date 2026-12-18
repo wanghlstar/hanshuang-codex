@@ -64,6 +64,7 @@ export function App() {
   const [consent, setConsent] = useState(false);
   const [view, setView] = useState<ViewId>(TARGETS[0].id);
   const [installed, setInstalled] = useState<InstalledMap>({});
+  const [restored, setRestored] = useState<InstalledMap>({});
   const [skills, setSkills] = useState<Skill[]>([]);
   const [memory, setMemory] = useState<MemoryPrompt>(null);
   const [presets, setPresets] = useState<PromptPreset[]>([]);
@@ -84,6 +85,7 @@ export function App() {
   useEffect(() => {
     hs.state().then((s) => {
       setInstalled(s.installed || {});
+      setRestored(s.restored || {});
     });
     if (!IS_MAC) hs.listSkills().then(setSkills);
     hs.memory().then(setMemory);
@@ -132,6 +134,7 @@ export function App() {
     setBusy(true);
     const res = await hs.uninstall(targetId);
     setInstalled(res.installed || {});
+    setRestored(res.restored || {});
     setStatus(res.ok ? targetId === "doubao" ? "已卸载 · 云端记忆已处理" : "已卸载 · 技能已一并清除" : "卸载失败（退出码 " + res.code + "）");
     setLevel(res.ok ? "ok" : "err");
     setBusy(false);
@@ -146,6 +149,7 @@ export function App() {
     setBusy(true);
     const res = await hs.install(targetId, selectedPresets[targetId] || "custom");
     setInstalled(res.installed || {});
+    setRestored(res.restored || {});
     if (res.ok) {
       setStatus(targetId === "doubao" ? "已安装 · 云端记忆已写入并回读验证" : "已安装 · 提示词与技能库已写入");
       setLevel("ok");
@@ -200,6 +204,7 @@ export function App() {
     setBusy(true);
     const res = await hs.restoreMemory(targetId);
     setInstalled(res.installed || {});
+    setRestored(res.restored || {});
     setStatus(res.ok ? targetId === "doubao" ? "原始记忆已装回 · 云端已处理" : "原始记忆已装回 · 技能库保留" : "装回失败（退出码 " + res.code + "）");
     setLevel(res.ok ? "ok" : "err");
     setBusy(false);
@@ -328,6 +333,7 @@ export function App() {
                 key={current.id}
                 target={current}
                 installed={installed[current.id]}
+                restored={Boolean(restored[current.id])}
                 memory={memory}
                 presets={presets}
                 presetId={selectedPresets[current.id] || "custom"}

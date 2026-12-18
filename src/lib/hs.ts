@@ -8,6 +8,8 @@ export type InstallResult = {
   out: string;
   timedOut: boolean;
   installed: InstalledMap;
+  /** 已保留技能库但记忆已还原的目标。 */
+  restored: InstalledMap;
   error?: string;
 };
 
@@ -32,6 +34,7 @@ export type SeepState = {
 
 export type AppState = {
   installed: InstalledMap;
+  restored: InstalledMap;
   version: string;
 };
 

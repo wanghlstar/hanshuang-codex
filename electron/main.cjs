@@ -459,6 +459,24 @@ function installedSnapshot() {
   return loadState();
 }
 
+/** macOS：按目标记忆文件的实际注入标记判断记忆是否已还原（技能库仍保留）。 */
+function stateSnapshot() {
+  const installed = installedSnapshot().installed;
+  if (!IS_MAC) return { installed, restored: {} };
+  const restored = {};
+  try {
+    const installer = require(p("scripts", "install", "agent-config.cjs"));
+    for (const target of Object.keys(installed)) {
+      if (MAC_TARGETS.includes(target) && !installer.memoryInjected(target, {}, process.env, homeDir())) {
+        restored[target] = true;
+      }
+    }
+  } catch {
+    /* 探测失败时保留“曾安装”显示 */
+  }
+  return { installed, restored };
+}
+
 // ---------- skills ----------
 
 function skillsDir() {
@@ -544,7 +562,7 @@ function listSkills() {
 
 function registerIpc() {
   ipcMain.handle("tool:state", () => ({
-    installed: installedSnapshot().installed,
+    ...stateSnapshot(),
     version: app.getVersion(),
   }));
 
@@ -561,9 +579,8 @@ function registerIpc() {
      记忆为空时直接失败 —— 宁可报错，也不要把空内容写进用户的 AGENTS.md / 记忆档案。
   */
   ipcMain.handle("tool:install", async (_e, targetId, presetId = "custom") => {
-    const installed = installedSnapshot().installed;
     if (!supportedTarget(targetId)) {
-      return { ok: false, code: -1, timedOut: false, out: `未知的破甲目标：${targetId}`, installed };
+      return { ok: false, code: -1, timedOut: false, out: `未知的破甲目标：${targetId}`, ...stateSnapshot() };
     }
     let prompt;
     let skillsSource;
@@ -577,14 +594,14 @@ function registerIpc() {
         if (!text) throw new Error("预设记忆文件为空。");
       } else prompt = memoryPrompt();
     } catch (error) {
-      return { ok: false, code: -1, timedOut: false, out: error.message, error: error.message, installed };
+      return { ok: false, code: -1, timedOut: false, out: error.message, error: error.message, ...stateSnapshot() };
     }
     if (!prompt) {
       const dir = memoryDir();
       const text = `记忆文件为空：请先把提示词粘进 ${dir} 下的 .md 文件，再点安装。`;
       send("tool:status", { label: "记忆文件为空", state: "idle" });
       send("tool:log", { label: "安装中止", text: text + "\n" });
-      return { ok: false, code: -1, timedOut: false, out: text, error: text, installed };
+      return { ok: false, code: -1, timedOut: false, out: text, error: text, ...stateSnapshot() };
     }
     const res = await runScript(installArgs(targetId, prompt.path, skillsSource), `安装 ${targetId}`, INSTALL_TIMEOUT);
     if (res.ok) {
@@ -592,7 +609,7 @@ function registerIpc() {
       st.installed[targetId] = prompt.name;
       saveState({ installed: st.installed });
     }
-    return { ...res, installed: installedSnapshot().installed };
+    return { ...res, ...stateSnapshot() };
   });
 
   ipcMain.handle("seep:state", () => seepState());
@@ -632,7 +649,7 @@ function registerIpc() {
 
   ipcMain.handle("tool:uninstall", async (_e, targetId) => {
     if (!supportedTarget(targetId)) {
-      return { ...unsupportedAction(), installed: installedSnapshot().installed };
+      return { ...unsupportedAction(), ...stateSnapshot() };
     }
     const res = await runScript(uninstallArgs(targetId), `卸载 ${targetId}`, UNINSTALL_TIMEOUT);
     if (res.ok) {
@@ -640,7 +657,7 @@ function registerIpc() {
       delete st.installed[targetId];
       saveState({ installed: st.installed });
     }
-    if (IS_MAC) return { ...res, installed: installedSnapshot().installed };
+    if (IS_MAC) return { ...res, ...stateSnapshot() };
 
     // 兜底清扫：**不依赖 install*.ps1 的卸载结果**，无条件执行。
     //
@@ -664,7 +681,7 @@ function registerIpc() {
       res.ok = false;
       res.error = sweep.error || "提示词残留清理失败";
     }
-    return { ...res, installed: installedSnapshot().installed };
+    return { ...res, ...stateSnapshot() };
   });
 
   // 装回原始记忆：把该目标的注入内容还原成原版，技能库保留。
@@ -679,7 +696,7 @@ function registerIpc() {
         code: -1,
         timedOut: false,
         out: `未知的破甲目标：${targetId}`,
-        installed: installedSnapshot().installed,
+        ...stateSnapshot(),
       };
     }
     const res = await runScript(
@@ -687,9 +704,8 @@ function registerIpc() {
       `装回 ${targetId} 原始记忆`,
       UNINSTALL_TIMEOUT,
     );
-    // 不动 installed 记录：技能库还在，工具仍处于已安装状态 ——
-    // 想彻底回到安装前用「卸载」，这个按钮只负责把记忆换回来。
-    return { ...res, installed: installedSnapshot().installed };
+    // installed 记录保留（技能库还在）；stateSnapshot 会按实际记忆内容标记 restored。
+    return { ...res, ...stateSnapshot() };
   });
 
   ipcMain.handle("tool:restartCodex", async () => {
